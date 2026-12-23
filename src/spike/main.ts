@@ -49,6 +49,60 @@ function renderAttempts() {
 }
 renderAttempts()
 
+// ---------- ICE diagnostics ----------
+// Trystero accepts an RTCPeerConnection class; this one logs what each connection tries, so failed joins show why.
+function candidateKinds(lines: string[]): string[] {
+  return lines.flatMap((line) => {
+    const parts = line.replace(/^a=/, '').split(' ')
+    const typ = parts[parts.indexOf('typ') + 1]
+    return typ ? [`${typ}${parts[4]?.endsWith('.local') ? '(mDNS)' : ''}`] : []
+  })
+}
+const tally = (kinds: string[]) => {
+  const counts = new Map<string, number>()
+  for (const k of kinds) counts.set(k, (counts.get(k) ?? 0) + 1)
+  return [...counts].map(([k, n]) => `${k}×${n}`).join(' ') || '無'
+}
+let pcCount = 0
+class LoggedPeerConnection extends RTCPeerConnection {
+  readonly local: string[] = []
+  readonly remote: string[] = []
+  constructor(config?: RTCConfiguration) {
+    super(config)
+    const id = ++pcCount
+    const born = performance.now()
+    this.addEventListener('icecandidate', (e) => {
+      if (e.candidate?.candidate) this.local.push(...candidateKinds([e.candidate.candidate]))
+    })
+    this.addEventListener('iceconnectionstatechange', () => {
+      const state = this.iceConnectionState
+      const ms = Math.round(performance.now() - born)
+      if (state === 'checking') return note(`pc${id} ICE checking +${ms} ms`)
+      note(`pc${id} ICE ${state} +${ms} ms 本機 ${tally(this.local)}；遠端 ${tally(this.remote)}`)
+      if (state === 'failed') void this.notePairs(id)
+    })
+  }
+  override async setRemoteDescription(description: RTCSessionDescriptionInit) {
+    this.remote.push(...candidateKinds((description.sdp ?? '').split(/\r?\n/).filter((l) => l.startsWith('a=candidate:'))))
+    return super.setRemoteDescription(description)
+  }
+  override async addIceCandidate(candidate?: RTCIceCandidateInit | null) {
+    if (candidate?.candidate) this.remote.push(...candidateKinds([candidate.candidate]))
+    return super.addIceCandidate(candidate)
+  }
+  async notePairs(id: number) {
+    const stats = await this.getStats()
+    const pairs: string[] = []
+    stats.forEach((s) => {
+      if (s.type !== 'candidate-pair') return
+      const l = stats.get(s.localCandidateId)
+      const r = stats.get(s.remoteCandidateId)
+      pairs.push(`${l?.candidateType}-${r?.candidateType}:${s.state}`)
+    })
+    note(`pc${id} 失敗時的配對 ${tally(pairs)}`)
+  }
+}
+
 // ---------- room ----------
 let room: Room | null = null
 let joinedAt = 0
@@ -109,7 +163,10 @@ function join() {
   renderAttempts()
   note(`按下加入 房號 ${code}（${label()}${anon ? '，identity none' : ''}）`)
 
-  const r = joinRoom({ appId: APP_ID, ...(anon ? { identity: 'none' as const } : {}) }, `spike-${code}`)
+  const r = joinRoom(
+    { appId: APP_ID, rtcPolyfill: LoggedPeerConnection, ...(anon ? { identity: 'none' as const } : {}) },
+    `spike-${code}`,
+  )
   room = r
   actions = makeActions(r)
   const { hello, blob, ack } = actions
@@ -148,7 +205,7 @@ function join() {
   })
   r.onUserJoin(({ userId }) => note(`onUserJoin ${userId.slice(0, 6)}`))
   r.onUserLeave(({ userId }) => note(`onUserLeave ${userId.slice(0, 6)}`))
-  r.onError((e) => note(`onError ${e.code}`))
+  r.onError((e) => note(`onError ${e.code}${'peerId' in e && e.peerId ? ` ${e.peerId.slice(0, 6)}` : ''}`))
 
   hello.onMessage(({ label: name }, { peerId }) => {
     const p = peers.get(peerId)
@@ -195,7 +252,7 @@ async function leave() {
 
 function setButtons(inRoom: boolean) {
   $<HTMLButtonElement>('join').disabled = inRoom
-  for (const id of ['rejoin', 'leave', 'ping', 'blob']) $<HTMLButtonElement>(id).disabled = !inRoom
+  for (const id of ['reload', 'rejoin', 'leave', 'ping', 'blob']) $<HTMLButtonElement>(id).disabled = !inRoom
 }
 
 // ---------- A5: a payload the size of the measured 90-second doodle ----------
@@ -217,6 +274,12 @@ async function sha256(text: string) {
 // ---------- buttons ----------
 $('join').onclick = join
 $('leave').onclick = () => void leave()
+// A reload gives a fresh peerId, like a new player; joining again in the same page keeps the old one.
+$('reload').onclick = async () => {
+  store.set('autojoin', true)
+  await leave()
+  location.reload()
+}
 $('rejoin').onclick = async () => {
   await leave()
   join()
@@ -290,3 +353,8 @@ setInterval(() => {
   const sockets = Object.values(getRelaySockets())
   $('relays').textContent = `${sockets.filter((s) => s.readyState === WebSocket.OPEN).length} / ${sockets.length} 已連線`
 }, 200)
+
+if (store.get('autojoin', false)) {
+  store.set('autojoin', false)
+  join()
+}

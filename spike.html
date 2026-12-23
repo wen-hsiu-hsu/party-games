@@ -30,6 +30,7 @@
     </div>
     <div>
       <button id="join">加入</button>
+      <button id="reload" disabled>重整再加入</button>
       <button id="rejoin" disabled>離開再加入</button>
       <button id="leave" disabled>離開</button>
     </div>
@@ -37,7 +38,7 @@
     <p>本機：<span id="self">-</span><br />Relay：<span id="relays">-</span><br />主執行緒延遲（最近 10 秒最大）：<span id="lag">-</span></p>
 
     <h2>A1–A4 加入紀錄</h2>
-    <p>每次按「加入」或「離開再加入」記一筆：按下到第一個人連上、到目標人數到齊的毫秒數。</p>
+    <p>每次加入記一筆：按下到第一個人連上、到目標人數到齊的毫秒數。量 A1、A3 請用「重整再加入」：重新整理會換新的 peerId，等同一個新玩家加入。「離開再加入」沿用同一個 peerId，60 秒內重連會失敗，只用來觀察重連。</p>
     <table>
       <thead><tr><th>#</th><th>第一人</th><th>到齊</th><th>candidate</th></tr></thead>
       <tbody id="attempts"></tbody>
