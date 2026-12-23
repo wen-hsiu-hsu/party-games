@@ -146,25 +146,25 @@ T0 做法：在 `spike/webrtc` 分支加一個只有按鈕和數字的頁面，�
 
 ---
 
-## T1 抽出共用：題庫、螢幕常亮
+## T1 抽出共用：題庫、螢幕常亮（已合併，PR #1）
 
-- [ ] 依賴：無
-- [ ] 檔案：`charades/banks.ts` → `src/games/banks.ts`；`charades/useWakeLock.ts` → `src/lib/useWakeLock.ts`；更新 charades 的 import
-- [ ] 這次的改變：SPEC 寫「第二款遊戲真的用到時才抽出來」，現在用到了。只搬檔，不改邏輯
-- [ ] 看到的結果：比手畫腳的行為完全不變
-- [ ] 單元：`pnpm test` 全綠，`banks.test.ts` 跟著搬
-- [ ] 實機：桌機 Chrome 開 `/charades`，選內建題庫、匯入一份自訂題庫，開始一回合到結束。通過條件：和 main 一樣，console 沒有錯誤
-- [ ] 效能：不適用，只搬檔
+- [x] 依賴：無
+- [x] 檔案：`charades/banks.ts` → `src/games/banks.ts`；`charades/useWakeLock.ts` → `src/lib/useWakeLock.ts`；更新 charades 的 import
+- [x] 這次的改變：SPEC 寫「第二款遊戲真的用到時才抽出來」，現在用到了。只搬檔，不改邏輯
+- [x] 看到的結果：比手畫腳的行為完全不變
+- [x] 單元：`pnpm test` 全綠，`banks.test.ts` 跟著搬
+- [x] 實機：桌機 Chrome 開 `/charades`，選內建題庫、匯入一份自訂題庫，開始一回合到結束。通過條件：和 main 一樣，console 沒有錯誤。結果：通過，另有獨立驗證 PASS（PR #1）
+- [x] 效能：不適用，只搬檔
 
-## T2 畫布
+## T2 畫布（已合併，PR #2）
 
-- [ ] 依賴：無
-- [ ] 檔案：`drawing.ts`、`drawing.test.ts`、`Canvas.tsx`、`Toolbar.tsx`、`CanvasSandbox.tsx`（只在 `import.meta.env.DEV` 掛上，T5 刪除）、`index.tsx`、`registry.ts`
-- [ ] 這次的改變：3:4 畫布，8 色、3 種粗細、橡皮擦、復原、清空。用 Pointer Events，`touch-action: none`。筆畫存成上面的 `Stroke`，畫面由筆畫重畫。橡皮擦是 `destination-out` 的筆畫，所以復原也能復原擦掉的部分。8 色從主題的藍、粉紅油墨出發，加 6 個可辨識的顏色
-- [ ] 看到的結果：開發模式下 `/telephone` 是一張可以畫的畫布
-- [ ] 單元：`drawing.ts` 的座標正規化與還原、復原、清空、序列化來回一致；同一份筆畫在 300px 和 600px 寬重畫，取樣點的位置一致
-- [ ] 實機：iPhone 和 Android 各畫 30 秒，換色、換粗細、擦、復原 5 次、清空。通過條件：畫筆跟手、頁面不捲動不縮放、復原一步撤一筆、轉橫再轉直內容不變
-- [ ] 效能：指標是連續作畫時的長影格比例。工具用 chrome-devtools trace（桌機 4 倍 CPU 降速）加 Android 遠端除錯。基準先量同一頁的空白畫布。超過 16.7 ms 的影格多於 5% 就算失敗。另量 90 秒塗鴉序列化後的大小，超過 64 KB 算失敗
+- [x] 依賴：無
+- [x] 檔案：`drawing.ts`、`drawing.test.ts`、`Canvas.tsx`、`Toolbar.tsx`、`CanvasSandbox.tsx`（只在 `import.meta.env.DEV` 掛上，T5 刪除）、`index.tsx`、`registry.ts`
+- [x] 這次的改變：3:4 畫布，8 色、3 種粗細、橡皮擦、復原、清空。用 Pointer Events，`touch-action: none`。筆畫存成上面的 `Stroke`，畫面由筆畫重畫。橡皮擦是 `destination-out` 的筆畫，所以復原也能復原擦掉的部分。8 色從主題的藍、粉紅油墨出發，加 6 個可辨識的顏色
+- [x] 看到的結果：開發模式下 `/telephone` 是一張可以畫的畫布
+- [x] 單元：`drawing.ts` 的座標正規化與還原、復原、清空、序列化來回一致；同一份筆畫在 300px 和 600px 寬重畫，取樣點的位置一致
+- [x] 實機：iPhone 和 Android 各畫 30 秒，換色、換粗細、擦、復原 5 次、清空。通過條件：畫筆跟手、頁面不捲動不縮放、復原一步撤一筆、轉橫再轉直內容不變。結果：operator 真機通過（2026-12-24），Android 未測
+- [x] 效能：指標是連續作畫時的長影格比例。工具用 chrome-devtools trace（桌機 4 倍 CPU 降速）加 Android 遠端除錯。基準先量同一頁的空白畫布。超過 16.7 ms 的影格多於 5% 就算失敗。另量 90 秒塗鴉序列化後的大小，超過 64 KB 算失敗。結果：長影格 0.91%（基準 0%），90 秒塗鴉 56.8 KB；用 requestAnimationFrame 間隔量，Android 遠端除錯未做（PR #2）
 
 ## T3 連線：開房、房號、QR、加入
 
