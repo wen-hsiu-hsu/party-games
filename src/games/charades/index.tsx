@@ -6,6 +6,7 @@ import {
   type WordBank,
 } from './banks'
 import { prepareAudio } from './audio'
+import Countdown from './Countdown'
 import Ended from './Ended'
 import ImportBank from './ImportBank'
 import Playing from './Playing'
@@ -24,7 +25,7 @@ export default function Charades() {
 
   function start() {
     prepareAudio()
-    dispatch({ type: 'start', words: bank.words, seconds, now: Date.now() })
+    dispatch({ type: 'start', words: bank.words, seconds })
   }
 
   function updateCustomBanks(next: WordBank[]) {
@@ -45,6 +46,7 @@ export default function Charades() {
     if (bankId === target.id) setBankId(builtinBanks[0].id)
   }
 
+  if (round.phase === 'countdown') return <Countdown dispatch={dispatch} />
   if (round.phase === 'playing') return <Playing round={round} dispatch={dispatch} />
   if (round.phase === 'ended') {
     return (

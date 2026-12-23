@@ -10,14 +10,21 @@ export function prepareAudio(): void {
   }
 }
 
-function tone(frequency: number, delay: number, duration: number): void {
+function tone(
+  frequency: number,
+  delay: number,
+  duration: number,
+  type: OscillatorType = 'sine',
+  volume = 0.4,
+): void {
   if (!context) return
   const start = context.currentTime + delay
   const oscillator = context.createOscillator()
   const gain = context.createGain()
+  oscillator.type = type
   oscillator.frequency.value = frequency
   gain.gain.setValueAtTime(0.0001, start)
-  gain.gain.exponentialRampToValueAtTime(0.4, start + 0.01)
+  gain.gain.exponentialRampToValueAtTime(volume, start + 0.01)
   gain.gain.exponentialRampToValueAtTime(0.0001, start + duration)
   oscillator.connect(gain).connect(context.destination)
   oscillator.start(start)
@@ -32,4 +39,28 @@ export function endTone(): void {
   tone(660, 0, 0.25)
   tone(520, 0.28, 0.25)
   tone(392, 0.56, 0.7)
+}
+
+export function tickTone(): void {
+  tone(660, 0, 0.1)
+}
+
+export function goTone(): void {
+  tone(988, 0, 0.12)
+  tone(1319, 0.1, 0.35)
+}
+
+export function correctTone(): void {
+  tone(523, 0, 0.1)
+  tone(659, 0.09, 0.1)
+  tone(784, 0.18, 0.3)
+}
+
+export function skipTone(): void {
+  tone(196, 0, 0.25, 'triangle', 0.5)
+}
+
+export function deniedTone(): void {
+  tone(110, 0, 0.14, 'sawtooth', 0.25)
+  tone(110, 0.18, 0.14, 'sawtooth', 0.25)
 }

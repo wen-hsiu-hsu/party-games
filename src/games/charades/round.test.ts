@@ -19,21 +19,20 @@ const start = (overrides: Partial<Extract<RoundAction, { type: 'start' }>> = {})
   type: 'start',
   words,
   seconds: 60,
-  now: 1_000,
   shuffle: keepOrder,
   ...overrides,
 })
 
+const go = (now = 1_000): RoundAction => ({ type: 'go', now })
+
+const play = (overrides: Partial<Extract<RoundAction, { type: 'start' }>> = {}): RoundAction[] => [
+  start(overrides),
+  go(),
+]
+
 describe('roundReducer', () => {
-  it('starts a round with a deadline, a full skip allowance and the first word on top', () => {
-    expect(run([start()])).toEqual({
-      phase: 'playing',
-      deck: words,
-      index: 0,
-      results: [],
-      skipsLeft: MAX_SKIPS,
-      endsAt: 1_000 + 60_000,
-    })
+  it('starts with a countdown that holds the shuffled deck and the round length', () => {
+    expect(run([start()])).toEqual({ phase: 'countdown', deck: words, seconds: 60 })
   })
 
   it('deals a shuffled copy of the bank and leaves the bank untouched', () => {
@@ -45,15 +44,45 @@ describe('roundReducer', () => {
 
   it('uses a real shuffle by default that keeps every word exactly once', () => {
     const state = run([start({ shuffle: undefined })])
-    expect(state.phase === 'playing' && [...state.deck].sort()).toEqual([...words].sort())
+    expect(state.phase === 'countdown' && [...state.deck].sort()).toEqual([...words].sort())
   })
 
   it('does not start without words', () => {
     expect(run([start({ words: [] })])).toEqual(initialRound)
   })
 
+  it('plays after the countdown with a deadline, a full skip allowance and the first word on top', () => {
+    expect(run(play())).toEqual({
+      phase: 'playing',
+      deck: words,
+      index: 0,
+      results: [],
+      skipsLeft: MAX_SKIPS,
+      endsAt: 1_000 + 60_000,
+    })
+  })
+
+  it('counts the round length from the moment the countdown ends', () => {
+    expect(run([start({ seconds: 30 }), go(9_000)])).toMatchObject({ endsAt: 39_000 })
+  })
+
+  it('ignores go outside a countdown', () => {
+    expect(run([go()])).toEqual(initialRound)
+    const playing = run(play())
+    expect(run([go(99_000)], playing)).toEqual(playing)
+    const ended = run([...play(), { type: 'timeUp' }])
+    expect(run([go()], ended)).toEqual(ended)
+  })
+
+  it('ignores answers and time-up during the countdown', () => {
+    const countdown = run([start()])
+    for (const action of [{ type: 'correct' }, { type: 'skip' }, { type: 'timeUp' }] as const) {
+      expect(run([action], countdown)).toEqual(countdown)
+    }
+  })
+
   it('records answers in order and advances', () => {
-    const state = run([start(), { type: 'correct' }, { type: 'skip' }, { type: 'correct' }])
+    const state = run([...play(), { type: 'correct' }, { type: 'skip' }, { type: 'correct' }])
     expect(state).toMatchObject({
       phase: 'playing',
       index: 3,
@@ -67,19 +96,25 @@ describe('roundReducer', () => {
   })
 
   it('ignores skips once the allowance is used up', () => {
-    const afterThree = run([start(), { type: 'skip' }, { type: 'skip' }, { type: 'skip' }])
+    const afterThree = run([...play(), { type: 'skip' }, { type: 'skip' }, { type: 'skip' }])
     expect(afterThree).toMatchObject({ index: 3, skipsLeft: 0 })
     expect(run([{ type: 'skip' }], afterThree)).toEqual(afterThree)
   })
 
   it('still lets a correct answer through when skips are gone', () => {
-    const state = run([start(), { type: 'skip' }, { type: 'skip' }, { type: 'skip' }, { type: 'correct' }])
+    const state = run([
+      ...play(),
+      { type: 'skip' },
+      { type: 'skip' },
+      { type: 'skip' },
+      { type: 'correct' },
+    ])
     expect(state).toMatchObject({ index: 4, skipsLeft: 0 })
     expect(state.phase === 'playing' && state.results.at(-1)).toEqual({ word: '丁', outcome: 'correct' })
   })
 
   it('ends the round when the deck runs out, keeping every result in order', () => {
-    const state = run([start({ words: ['甲', '乙'] }), { type: 'skip' }, { type: 'correct' }])
+    const state = run([...play({ words: ['甲', '乙'] }), { type: 'skip' }, { type: 'correct' }])
     expect(state).toEqual({
       phase: 'ended',
       results: [
@@ -90,7 +125,7 @@ describe('roundReducer', () => {
   })
 
   it('ends the round when the last word is skipped', () => {
-    const state = run([start({ words: ['甲', '乙'] }), { type: 'correct' }, { type: 'skip' }])
+    const state = run([...play({ words: ['甲', '乙'] }), { type: 'correct' }, { type: 'skip' }])
     expect(state).toEqual({
       phase: 'ended',
       results: [
@@ -101,7 +136,7 @@ describe('roundReducer', () => {
   })
 
   it('does not record the word on screen when time runs out', () => {
-    const state = run([start(), { type: 'correct' }, { type: 'skip' }, { type: 'timeUp' }])
+    const state = run([...play(), { type: 'correct' }, { type: 'skip' }, { type: 'timeUp' }])
     expect(state).toEqual({
       phase: 'ended',
       results: [
@@ -112,11 +147,11 @@ describe('roundReducer', () => {
   })
 
   it('can end with no results at all', () => {
-    expect(run([start(), { type: 'timeUp' }])).toEqual({ phase: 'ended', results: [] })
+    expect(run([...play(), { type: 'timeUp' }])).toEqual({ phase: 'ended', results: [] })
   })
 
   it('ignores answers outside a running round', () => {
-    const ended = run([start(), { type: 'timeUp' }])
+    const ended = run([...play(), { type: 'timeUp' }])
     for (const action of [{ type: 'correct' }, { type: 'skip' }, { type: 'timeUp' }] as const) {
       expect(run([action])).toEqual(initialRound)
       expect(run([action], ended)).toEqual(ended)
@@ -125,15 +160,17 @@ describe('roundReducer', () => {
 
   it('resets to setup from any phase', () => {
     expect(run([start(), { type: 'reset' }])).toEqual(initialRound)
-    expect(run([start(), { type: 'timeUp' }, { type: 'reset' }])).toEqual(initialRound)
+    expect(run([...play(), { type: 'reset' }])).toEqual(initialRound)
+    expect(run([...play(), { type: 'timeUp' }, { type: 'reset' }])).toEqual(initialRound)
   })
 
-  it('can start again from the ended screen with a fresh deadline and skips', () => {
+  it('can start again from the ended screen with a fresh countdown, deadline and skips', () => {
     const state = run([
-      start(),
+      ...play(),
       { type: 'skip' },
       { type: 'timeUp' },
-      start({ now: 5_000, seconds: 30 }),
+      start({ seconds: 30 }),
+      go(5_000),
     ])
     expect(state).toMatchObject({
       phase: 'playing',

@@ -3,6 +3,7 @@ export type RoundResult = { word: string; outcome: Outcome }
 
 export type RoundState =
   | { phase: 'setup' }
+  | { phase: 'countdown'; deck: string[]; seconds: number }
   | {
       phase: 'playing'
       deck: string[]
@@ -18,9 +19,9 @@ export type RoundAction =
       type: 'start'
       words: string[]
       seconds: number
-      now: number
       shuffle?: (words: string[]) => string[]
     }
+  | { type: 'go'; now: number }
   | { type: 'correct' }
   | { type: 'skip' }
   | { type: 'timeUp' }
@@ -48,12 +49,20 @@ export function roundReducer(state: RoundState, action: RoundAction): RoundState
     case 'start': {
       if (action.words.length === 0) return state
       return {
-        phase: 'playing',
+        phase: 'countdown',
         deck: (action.shuffle ?? shuffled)(action.words),
+        seconds: action.seconds,
+      }
+    }
+    case 'go': {
+      if (state.phase !== 'countdown') return state
+      return {
+        phase: 'playing',
+        deck: state.deck,
         index: 0,
         results: [],
         skipsLeft: MAX_SKIPS,
-        endsAt: action.now + action.seconds * 1000,
+        endsAt: action.now + state.seconds * 1000,
       }
     }
     case 'correct':
