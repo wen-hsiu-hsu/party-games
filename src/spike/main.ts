@@ -188,6 +188,8 @@ function join() {
       a.allMs = ms
       note(`到齊 ${peers.size + 1} 人 +${ms} ms`)
     }
+    // Save now: "重整再加入" can reload the page before the candidate check below runs.
+    renderAttempts()
     renderPeers()
     // The selected pair settles shortly after the connection opens.
     setTimeout(async () => {
