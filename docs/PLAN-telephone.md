@@ -98,18 +98,31 @@ T0 做法：在 `spike/webrtc` 分支加一個只有按鈕和數字的頁面，�
 
 ## T0 結果
 
-（T0 跑完後填。每格填次數、成功數、p50 時間、candidate 類型。）
+每格填次數、成功數、p50 時間、candidate 類型。
+
+第一輪（2026-12-23）：iPhone「14」（iOS 18.7）、iPhone「2」（iOS 18.5），都用 Brave；Mac Chrome 3 個分頁（identity none），同一個 Wi‑Fi。第一輪的「複製紀錄」沒帶出 candidate 類型（已修），所以 candidate 欄都是空的。
 
 | 組合 | 成功 / 次數 | p50 連線時間 | candidate |
 |------|-------------|--------------|-----------|
-| iPhone ↔ Android，同 Wi‑Fi | | | |
-| iPhone ↔ iPhone，同 Wi‑Fi | | | |
-| 行動網路 ↔ 行動網路 | | | |
-| Wi‑Fi ↔ 行動網路 | | | |
-| 10 裝置到齊 | | | |
-| 50 KB 傳輸 | | | |
-| 鎖屏 10 秒 / 60 秒 | | | |
-| 主機離開（關分頁 / 鎖屏 / 斷 Wi‑Fi） | | | |
+| iPhone ↔ Android，同 Wi‑Fi | 未測（第一輪沒有 Android） | | |
+| iPhone ↔ iPhone，同 Wi‑Fi | 9 / 9 | 2079 ms（1686–3544） | 未記錄 |
+| Mac Chrome ↔ iPhone，同 Wi‑Fi | 4 / 4 | 1772、1838、2483、2906 ms | 未記錄 |
+| 行動網路 ↔ 行動網路 | 未測 | | |
+| Wi‑Fi ↔ 行動網路 | 未測 | | |
+| 10 裝置到齊 | 未測；最多 5 個裝置同房（2 iPhone + 3 個 Mac 分頁），全部互連 | | |
+| 50 KB 傳輸 | 57.2 KB，iPhone → 1 iPhone + 2 Mac 分頁，雜湊 3 / 3 一致 | 來回 158–165 ms（含對方算雜湊、回 ack） | |
+| 鎖屏 10 秒 / 60 秒 | 10 秒未測；60 秒的結果見下方，有測試環境干擾 | | |
+| 主機離開（關分頁 / 鎖屏 / 斷 Wi‑Fi） | 未測 | | |
+
+第一輪的其他觀察：
+
+- 按「離開」正常離開時，對方 28–146 ms 內收到 `onPeerLeave`（7 次）
+- iPhone「2」切到背景 57.6 秒：其他 3 個裝置在 11.7–12.9 秒後收到它離開。它自己回到前景時，才在 55 ms 內收到其他人離開，沒看到 Trystero 自動重連
+- 回到前景 0.85 秒後頁面被重新載入。原因是 Vite dev server 的 client 在 WebSocket 斷線後會自動 `location.reload()`（讀 `vite/dist/client/client.mjs` 確認，屬於推論，沒有在手機上單獨重現）。`spike/webrtc` 已在 https 模式關掉 dev WebSocket，第二輪重測
+- 重新載入後手動按加入，1.8–2.2 秒內 3 個裝置全部連回。`identity: local` 下 `userId` 跨重新載入不變，`peerId` 會換（A7 相關，也是 T8 的前提）
+- `identity: none` 時，同一個 Mac Chrome 的兩個分頁拿到不同的 `userId`，可以拿來湊桌機人數
+- Mac Chrome 的背景分頁停在背景好幾分鐘仍保持連線，也收得到 57 KB
+- A3（p50 < 5 秒）：iPhone 之間 9 次 p50 2.1 秒，通過，但樣本只有 9 次。A5：通過，只有 1 次樣本。A1：iPhone 之間不用 TURN 能連上，但 Android 和 candidate 類型還沒量，T3 的前提還沒滿足
 
 ---
 
