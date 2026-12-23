@@ -10,6 +10,7 @@ export type RoundState =
       index: number
       results: RoundResult[]
       skipsLeft: number
+      seconds: number
       endsAt: number
     }
   | { phase: 'ended'; results: RoundResult[] }
@@ -62,6 +63,7 @@ export function roundReducer(state: RoundState, action: RoundAction): RoundState
         index: 0,
         results: [],
         skipsLeft: MAX_SKIPS,
+        seconds: state.seconds,
         endsAt: action.now + state.seconds * 1000,
       }
     }

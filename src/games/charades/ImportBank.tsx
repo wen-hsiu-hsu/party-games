@@ -37,7 +37,7 @@ export default function ImportBank({ onSave, onCancel }: Props) {
         <Button variant="ghost" size="icon" onClick={onCancel} aria-label="返回設定">
           <ChevronLeft className="size-6" aria-hidden="true" />
         </Button>
-        <h1 className="text-2xl font-bold">匯入自訂題庫</h1>
+        <h1 className="misprint text-3xl font-black">匯入自訂題庫</h1>
       </header>
 
       <section className="flex flex-col gap-3" aria-labelledby="step-prompt">

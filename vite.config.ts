@@ -20,8 +20,8 @@ export default defineConfig(({ mode }) => ({
         start_url: '/',
         scope: '/',
         display: 'fullscreen',
-        theme_color: '#1b1530',
-        background_color: '#1b1530',
+        theme_color: '#f3ead8',
+        background_color: '#f3ead8',
         icons: [
           { src: 'pwa-64x64.png', sizes: '64x64', type: 'image/png' },
           { src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' },

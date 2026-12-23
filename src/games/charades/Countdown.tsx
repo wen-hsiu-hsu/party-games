@@ -22,8 +22,14 @@ export default function Countdown({ dispatch }: Props) {
 
   return (
     <main className="flex h-full flex-col items-center justify-center gap-2 text-center">
-      <p className="text-xl text-muted-foreground">把手機舉到額頭，螢幕朝外</p>
-      <p role="timer" className="text-[min(40vw,60vh)] leading-none font-bold text-primary tabular-nums">
+      <p className="text-xl font-bold">把手機舉到額頭，螢幕朝外</p>
+      <p
+        key={count}
+        role="timer"
+        data-motion
+        className="misprint text-[min(40vw,60vh)] leading-none font-black tabular-nums"
+        style={{ animation: 'count-pop 400ms both' }}
+      >
         {count}
       </p>
     </main>

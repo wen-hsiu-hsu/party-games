@@ -18,7 +18,7 @@ type Props = {
 }
 
 const optionClass =
-  'cursor-pointer rounded-xl bg-card ring-1 ring-foreground/10 has-checked:bg-primary has-checked:text-primary-foreground has-checked:ring-primary has-focus-visible:ring-3 has-focus-visible:ring-ring'
+  'cursor-pointer rounded-sm border-2 border-foreground/25 has-checked:border-foreground has-checked:bg-foreground has-checked:text-background has-focus-visible:ring-3 has-focus-visible:ring-ring'
 
 export default function Setup({
   banks,
@@ -40,11 +40,11 @@ export default function Setup({
         >
           <ChevronLeft className="size-6" aria-hidden="true" />
         </Link>
-        <h1 className="text-2xl font-bold">比手畫腳</h1>
+        <h1 className="misprint text-4xl font-black">比手畫腳</h1>
       </header>
 
       <fieldset className="flex flex-col gap-3">
-        <legend className="mb-3 text-lg font-bold">選擇題庫</legend>
+        <legend className="mb-3 text-lg font-black">選擇題庫</legend>
         <div className="grid grid-cols-2 gap-3 landscape:grid-cols-5">
           {banks.map((bank) => (
             <div key={bank.id} className="relative">
@@ -56,7 +56,7 @@ export default function Setup({
                   checked={bank.id === bankId}
                   onChange={() => onBank(bank.id)}
                 />
-                <span className={cn('font-bold break-words', bank.custom && 'pr-9')}>{bank.name}</span>
+                <span className={cn('font-black break-words', bank.custom && 'pr-9')}>{bank.name}</span>
                 <span className="text-sm opacity-70">{bank.words.length} 題</span>
                 {bank.id === bankId && (
                   <Check className="absolute right-3 bottom-3 size-5" aria-hidden="true" />
@@ -83,7 +83,7 @@ export default function Setup({
       </fieldset>
 
       <fieldset className="flex flex-col gap-3">
-        <legend className="mb-3 text-lg font-bold">每回合時間</legend>
+        <legend className="mb-3 text-lg font-black">每回合時間</legend>
         <div className="grid grid-cols-4 gap-2">
           {SECONDS_CHOICES.map((choice) => (
             <label
@@ -103,8 +103,8 @@ export default function Setup({
         </div>
       </fieldset>
 
-      <div className="sticky bottom-0 -mx-4 mt-auto bg-background/95 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
-        <Button size="lg" className="h-16 w-full text-xl font-bold" onClick={onStart}>
+      <div className="sticky bottom-0 -mx-4 mt-auto bg-background px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] landscape:static">
+        <Button variant="pop" size="lg" className="h-16 w-full text-xl" onClick={onStart}>
           <Play aria-hidden="true" />
           開始
         </Button>

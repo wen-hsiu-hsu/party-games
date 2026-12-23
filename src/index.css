@@ -35,26 +35,30 @@
 }
 
 :root {
-  color-scheme: dark;
-  --background: #1b1530;
-  --foreground: #f6f1ff;
-  --card: #2a2147;
-  --card-foreground: #f6f1ff;
-  --primary: #ffc83d;
-  --primary-foreground: #1b1530;
-  --secondary: #3d3166;
-  --secondary-foreground: #f6f1ff;
-  --muted: #2a2147;
-  --muted-foreground: #b9aedb;
-  --accent: #3d3166;
-  --accent-foreground: #f6f1ff;
-  --destructive: #ff7a90;
-  --success: #4ade80;
-  --success-foreground: #0b2a17;
-  --border: #4a3d78;
-  --input: #5b4c91;
-  --ring: #ffc83d;
-  --radius: 0.875rem;
+  color-scheme: light;
+  --paper: #f3ead8;
+  --ink: #2b4596;
+  --pop: #ff48b0;
+  --background: var(--paper);
+  --foreground: var(--ink);
+  --card: #f8f1e3;
+  --card-foreground: var(--ink);
+  --primary: var(--ink);
+  --primary-foreground: var(--paper);
+  --secondary: #e7dcc5;
+  --secondary-foreground: var(--ink);
+  --muted: #e7dcc5;
+  --muted-foreground: #4d5a8c;
+  --accent: #e7dcc5;
+  --accent-foreground: var(--ink);
+  --destructive: #c4214a;
+  --success: var(--ink);
+  --success-foreground: var(--paper);
+  --border: color-mix(in srgb, var(--ink) 30%, transparent);
+  --input: color-mix(in srgb, var(--ink) 55%, transparent);
+  --ring: var(--pop);
+  --radius: 0.5rem;
+  --grain: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .17 0 0 0 0 .2 0 0 0 0 .35 0 0 0 .55 -.18'/></filter><rect width='100%25' height='100%25' filter='url(%23n)'/></svg>");
 }
 
 @layer base {
@@ -69,9 +73,117 @@
     @apply bg-background text-foreground;
     overscroll-behavior: none;
   }
+  /* One grain layer over everything, so sticky bars and overlays never show a seam. */
+  body::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    pointer-events: none;
+    background-image: var(--grain);
+    animation: paper-boil 0.5s steps(1) infinite;
+  }
+  body:has([data-still-paper])::after {
+    animation: none;
+  }
   h1,
   h2,
   h3 {
     text-wrap: balance;
+  }
+}
+
+/* Riso print: two inks on paper. The pink plate lands slightly off register. */
+@utility misprint {
+  text-shadow: -0.035em 0.025em 0 color-mix(in srgb, var(--pop) 85%, transparent);
+}
+
+@utility halftone {
+  background-image: radial-gradient(circle, var(--pop) 38%, transparent 41%);
+  background-size: 12px 12px;
+  mix-blend-mode: multiply;
+}
+
+@utility stamp {
+  border: 0.09em solid currentColor;
+  border-radius: 0.18em;
+  padding: 0 0.25em;
+  line-height: 1.15;
+  font-weight: 900;
+  white-space: nowrap;
+}
+
+@keyframes paper-boil {
+  0% { background-position: 0 0; }
+  25% { background-position: -37px 19px; }
+  50% { background-position: 23px -41px; }
+  75% { background-position: -11px -7px; }
+}
+
+/* Correct: the word squashes, a pink stamp drops on it, the blue ghost settles into register, then both are pushed out. */
+@keyframes word-squash {
+  0% { transform: scale(1, 1); }
+  15% { transform: scale(1.08, 0.86); }
+  30%, 100% { transform: scale(1, 1); }
+}
+
+@keyframes push-out {
+  0%, 40% { transform: translateX(0); opacity: 1; animation-timing-function: ease-in; }
+  65%, 100% { transform: translateX(-120vw) rotate(-6deg); opacity: 0; }
+}
+
+@keyframes stamp-drop {
+  0% { transform: translateY(-80%) rotate(-22deg) scale(1.5); opacity: 0; box-shadow: 0 34px 26px -10px rgb(43 69 150 / 0.22); }
+  15% { transform: rotate(-11deg) scale(0.95); opacity: 1; box-shadow: 0 1px 1px rgb(43 69 150 / 0.12); }
+  25% { transform: rotate(-12deg) scale(1.03); }
+  35%, 100% { transform: rotate(-12deg) scale(1); opacity: 1; }
+}
+
+@keyframes ghost-settle {
+  0%, 10% { transform: translate(9px, -7px) rotate(-12deg); opacity: 0; }
+  20% { transform: translate(9px, -7px) rotate(-12deg); opacity: 0.55; }
+  45%, 100% { transform: translate(2px, 1px) rotate(-12deg); opacity: 0.55; }
+}
+
+@keyframes slide-in-right {
+  0%, 60% { transform: translateX(60vw); opacity: 0; text-shadow: 14px 18px 10px rgb(43 69 150 / 0.18); }
+  85% { transform: translateX(-3%); opacity: 1; text-shadow: 0 1px 0 rgb(43 69 150 / 0.1); }
+  100% { transform: translateX(0); opacity: 1; }
+}
+
+/* Skip: the word is flung right with a pink trail, the next one slides in from the left. */
+@keyframes fling-right {
+  0% { transform: translateX(0); opacity: 1; }
+  48%, 100% { transform: translateX(80vw) rotate(9deg); opacity: 0; }
+}
+
+@keyframes fling-trail {
+  0%, 7% { transform: translate(-3px, 2px); opacity: 0.8; }
+  52%, 100% { transform: translateX(60vw) rotate(7deg); opacity: 0; }
+}
+
+@keyframes slide-in-left {
+  0%, 48% { transform: translateX(-80vw); opacity: 0; }
+  85% { transform: translateX(2%); opacity: 1; }
+  100% { transform: translateX(0); opacity: 1; }
+}
+
+@keyframes count-pop {
+  0% { transform: scale(1.35); opacity: 0; }
+  40% { transform: scale(0.96); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+@keyframes drain {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body::after {
+    animation: none;
+  }
+  [data-motion] {
+    animation-duration: 1ms !important;
   }
 }

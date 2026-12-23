@@ -58,6 +58,7 @@ describe('roundReducer', () => {
       index: 0,
       results: [],
       skipsLeft: MAX_SKIPS,
+      seconds: 60,
       endsAt: 1_000 + 60_000,
     })
   })
