@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-TW">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>T0 WebRTC 量測</title>
+    <style>
+      body { font: 15px/1.4 system-ui, -apple-system, "PingFang TC", sans-serif; margin: 0; padding: 12px; background: #f3ead8; color: #2b4596; }
+      h1 { font-size: 20px; margin: 0 0 8px; }
+      h2 { font-size: 16px; margin: 16px 0 6px; border-top: 2px solid #2b4596; padding-top: 8px; }
+      button { font: inherit; font-weight: 700; padding: 10px 14px; margin: 3px 2px; border: 2px solid #2b4596; border-radius: 6px; background: #fff8ea; color: #2b4596; }
+      button:disabled { opacity: 0.4; }
+      input { font: inherit; padding: 8px; width: 7em; border: 2px solid #2b4596; border-radius: 6px; }
+      label { display: inline-flex; align-items: center; gap: 4px; margin-right: 10px; }
+      table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+      td, th { border-bottom: 1px solid #2b459640; padding: 4px; text-align: left; font-size: 13px; }
+      #log { font: 12px/1.35 ui-monospace, Menlo, monospace; white-space: pre-wrap; background: #fff8ea; padding: 8px; max-height: 40vh; overflow: auto; }
+      .big { font-size: 22px; font-weight: 800; }
+    </style>
+  </head>
+  <body>
+    <h1>T0 WebRTC 量測</h1>
+    <div>
+      <label>房號 <input id="room" inputmode="numeric" maxlength="4" /></label>
+      <label>裝置名 <input id="label" placeholder="iPhone A" /></label>
+    </div>
+    <div>
+      <label><input type="checkbox" id="anon" /> 每個分頁不同身分（identity: none）</label>
+      <label>目標人數 <input id="target" inputmode="numeric" value="2" style="width: 3em" /></label>
+    </div>
+    <div>
+      <button id="join">加入</button>
+      <button id="rejoin" disabled>離開再加入</button>
+      <button id="leave" disabled>離開</button>
+    </div>
+    <p class="big"><span id="status">未加入</span></p>
+    <p>本機：<span id="self">-</span><br />Relay：<span id="relays">-</span><br />主執行緒延遲（最近 10 秒最大）：<span id="lag">-</span></p>
+
+    <h2>A1–A4 加入紀錄</h2>
+    <p>每次按「加入」或「離開再加入」記一筆：按下到第一個人連上、到目標人數到齊的毫秒數。</p>
+    <table>
+      <thead><tr><th>#</th><th>第一人</th><th>到齊</th><th>candidate</th></tr></thead>
+      <tbody id="attempts"></tbody>
+    </table>
+    <p id="summary"></p>
+    <button id="clearAttempts">清除加入紀錄</button>
+
+    <h2>對方</h2>
+    <table>
+      <thead><tr><th>裝置</th><th>userId</th><th>candidate</th><th>RTT</th><th>50 KB</th></tr></thead>
+      <tbody id="peers"></tbody>
+    </table>
+    <button id="ping" disabled>Ping 所有人</button>
+    <button id="blob" disabled>傳 57 KB 給所有人（A5）</button>
+
+    <h2>事件紀錄（A6、A8）</h2>
+    <p>鎖屏、切背景、斷網都會留下時間。重整頁面不會清掉。</p>
+    <button id="copy">複製紀錄</button>
+    <button id="clearLog">清除紀錄</button>
+    <div id="log"></div>
+
+    <script type="module" src="/src/spike/main.ts"></script>
+  </body>
+</html>
