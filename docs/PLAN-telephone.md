@@ -1,0 +1,223 @@
+# 實作計畫：遊戲 2 你畫我猜傳話
+
+依據 `docs/SPEC.md`「遊戲 2：你畫我猜傳話（多機）」。這份是計畫，還沒有任何實作。
+
+## 會改變什麼
+
+首頁多一款遊戲 `telephone`（`/telephone`）。主機開房，顯示 4 碼房號和 QR code，3–10 支手機加入。每人畫、猜交替，每條傳遞鏈經過每個人一次後回到出題者，最後由主機逐頁翻閱回顧。全程不用伺服器，signaling 走 Trystero 預設的 Nostr 公共 relay。
+
+## PR 清單（依落地順序）
+
+| id | 名稱 | 依賴 | 分支起點 | 需要 operator 看過才合併 |
+|----|------|------|----------|------|
+| T0 | WebRTC 實機驗證 spike（不合併） | 無 | main | 不合併，只交結果 |
+| T1 | 抽出共用：題庫、螢幕常亮 | 無 | main | 否（行為不變） |
+| T2 | 畫布 | 無 | main | 是 |
+| T3 | 連線：開房、房號、QR、加入 | T0 結果通過 | main | 是 |
+| T4 | 玩家暱稱與大廳名單 | T3 | T3 | 是 |
+| T5 | 流程：題庫模式，畫／猜輪轉與計時 | T1、T2、T4 | T4 | 是 |
+| T6 | 回顧 | T5 | T5 | 是 |
+| T7 | 自己出題模式 | T6 | T6 | 是 |
+| T8 | 斷線保留位置與重新加入 | T7 | T7 | 是 |
+| T9 | 主機斷線時換主機 | T8 | T8 | 是 |
+
+```
+main ─┬─ T0（spike，結果寫回本檔）──gate──┐
+      ├─ T1 ─────────────────────────────┤
+      ├─ T2 ─────────────────────────────┤
+      └──────────────── T3 ─ T4 ─────────┴─ T5 ─ T6 ─ T7 ─ T8 ─ T9
+```
+
+T1、T2 和 T0 可以平行。T5 之後都改 `game.ts` 的狀態機，所以串行，不平行。
+
+### 每個 PR 可以動的檔案
+
+| id | 檔案 |
+|----|------|
+| T1 | `src/games/banks.ts`（由 `charades/banks.ts` 搬來）、`src/games/banks.test.ts`、`src/lib/useWakeLock.ts`、`src/games/charades/*` 的 import |
+| T2 | `src/games/telephone/drawing.ts`、`drawing.test.ts`、`Canvas.tsx`、`Toolbar.tsx`、`index.tsx`、`src/games/registry.ts` |
+| T3 | `package.json`（`trystero`、`uqr`）、`src/games/telephone/net.ts`、`protocol.ts`、`protocol.test.ts`、`roomCode.ts`、`roomCode.test.ts`、`Lobby.tsx`、`Join.tsx`、`index.tsx`、`src/games/registry.ts` |
+| T4 | `player.ts`、`player.test.ts`、`NameForm.tsx`、`Lobby.tsx`、`protocol.ts`、`index.tsx` |
+| T5 | `chain.ts`、`chain.test.ts`、`game.ts`、`game.test.ts`、`Step.tsx`、`Setup.tsx`、`protocol.ts`、`index.tsx`；刪除 T2 的 `CanvasSandbox.tsx` |
+| T6 | `Review.tsx`、`game.ts`、`game.test.ts`、`protocol.ts`、`index.tsx` |
+| T7 | `game.ts`、`game.test.ts`、`chain.ts`、`Setup.tsx`、`Step.tsx`、`protocol.ts` |
+| T8 | `game.ts`、`game.test.ts`、`net.ts`、`protocol.ts`、`index.tsx`、`Lobby.tsx` |
+| T9 | `host.ts`、`host.test.ts`、`net.ts`、`protocol.ts`、`index.tsx` |
+
+## 資料形狀（先定，後面每個 PR 都照這個）
+
+```ts
+type PlayerId = string & { readonly __brand: 'PlayerId' } // 隨機產生，存 localStorage，重連時靠它認人
+type Player = { id: PlayerId; name: string; online: boolean }
+
+// 畫布：向量筆畫，不傳點陣圖。座標正規化到 0–1000 的整數，畫布固定 3:4，各手機尺寸不同也能還原
+type Stroke = { color: number /* 0–7 */; size: number /* 0–2 */; erase: boolean; pts: number[] /* x0,y0,x1,y1… */ }
+type Drawing = Stroke[]
+
+type Prompt = { kind: 'word'; word: string } | { kind: 'hand'; drawing: Drawing }
+type Page = { by: PlayerId; kind: 'draw' | 'guess'; drawing: Drawing } // 空白 = []
+type Chain = { owner: PlayerId; prompt: Prompt; pages: Page[] }
+
+type HostState =
+  | { phase: 'lobby'; players: Player[] }
+  | { phase: 'step'; players: Player[]; chains: Chain[]; step: number; endsAt: number; submitted: PlayerId[] }
+  | { phase: 'review'; players: Player[]; chains: Chain[]; chain: number; page: number }
+```
+
+規則用算式表達，不寫分支：
+
+- 第 `s` 步，第 `i` 條鏈（出題者 `players[i]`）在 `players[(i + s) % N]` 手上。`N` 步內每條鏈剛好經過每人一次（拉丁方陣），單元測試對 N = 3…10 全數驗證
+- 第 `s` 步的種類：`s` 為偶數是畫，奇數是猜
+- 第 0 步看到 `chain.prompt`；第 `s > 0` 步看到 `chain.pages[s - 1]`
+
+協定是「邏輯星狀」。Trystero 預設是全連網（mesh，已讀 0.27.0 README 確認），但只有主機發的訊息算數：
+
+- 玩家 → 主機：`hello { playerId, name }`、`submit { step, drawing }`
+- 主機 → 玩家：`roster { players }`、`task { step, kind, remainingMs, show }`、`progress { submitted }`、`review { chain, page, content }`
+- 計時只由主機決定。`task` 帶剩餘毫秒數，不帶絕對時間，避免手機時鐘不同步。玩家端時間到自動送出；主機在截止後再等 3 秒，沒收到就填空白畫布
+- 每則主機訊息都帶 `term`（主機任期，從 0 起算）。玩家只接受目前看過最大的 `term`。T3 起就帶這個欄位，T9 換主機時才不用回頭改協定
+- 主機另外廣播 `replica { term, state }`：每次狀態改變，把 `HostState` 的變動送給所有人保存，玩家畫面不顯示。這是 T9 換主機用的備份，T9 才加
+- 所有收到的訊息在 `protocol.ts` 解析一次，格式不對就丟掉。內部程式信任型別
+
+## 假設，先驗證（T0 的工作）
+
+以下是 Trystero 免費 signaling 與 WebRTC 在手機上的行為，**全部是假設，先驗證**。T0 量完才開始 T3。
+
+| id | 假設 | 怎麼驗 | 不成立時 |
+|----|------|--------|----------|
+| A1 | 同一個 Wi‑Fi，不用 TURN 也能連上（iPhone↔Android、iPhone↔iPhone） | `getStats()` 讀選中的 candidate pair，記下類型（host / srflx）；各組合連 5 次 | 停下，由你決定要不要接 TURN（例如 Cloudflare TURN 免費額度） |
+| A2 | 用行動網路時可能連不上 | 先在 Wi‑Fi 載入頁面，關掉 Wi‑Fi 再按加入；兩支手機都用行動網路、一支 Wi‑Fi 一支行動網路，各試 5 次 | 預期會失敗。結果只決定大廳的提示文字 |
+| A3 | 預設 Nostr relay 在台灣能用，加入到連上 p50 < 5 秒 | 記錄按下加入到主機看到玩家的毫秒數，連 10 次 | 改用 MQTT strategy 或自訂 relay 清單，再量一次 |
+| A4 | 10 支裝置全連網（45 條連線）在手機上撐得住，10 人都連上 < 15 秒 | 實機加桌機分開的 Chrome profile 湊 10 個；記錄全員到齊時間與主機手機的 CPU | 試 `scale()` plugin；還不行就把上限降到 8 人（你決定） |
+| A5 | 約 50 KB 的訊息用 `makeAction` 傳得完整（Trystero 說會自動分塊） | 傳一份 90 秒的塗鴉資料，比對雜湊，記錄時間 | 自己分塊，或壓縮座標 |
+| A6 | iPhone 鎖屏或切到背景後，連線會斷；回到前景後 Trystero 會重新加入房間 | 鎖屏 10 秒、60 秒後解鎖，記錄 `onUserLeave`、`onUserJoin` 何時觸發、是否自動回來 | T8 改成回前景時手動重新 `joinRoom` |
+| A8 | 主機離開後，其他玩家之間的連線還在（全連網）；`onUserLeave` 在主機關分頁、鎖屏、斷 Wi‑Fi 三種情況下各多久觸發 | 4 支裝置，主機分別做三種離開，記錄其他人收到離開事件的秒數，以及彼此還能不能互傳 | 換主機改成全員重新 `joinRoom` 後再選；觸發太慢就加自己的心跳 |
+| A7 | 同一個瀏覽器 profile 的分頁共用 Trystero `userId`（README 有寫） | 開兩個分頁看 `getSelf()` | 桌機測試一律用不同 profile 或無痕視窗；遊戲自己的 `PlayerId` 也照此規則測 |
+
+T0 做法：在 `spike/webrtc` 分支加一個只有按鈕和數字的頁面，用 `pnpm dev:https` 在區網開。不合併、不部署。量到的數字填回本檔下方「T0 結果」，T3 的效能基準就用這些數字。
+
+## T0 結果
+
+（T0 跑完後填。每格填次數、成功數、p50 時間、candidate 類型。）
+
+| 組合 | 成功 / 次數 | p50 連線時間 | candidate |
+|------|-------------|--------------|-----------|
+| iPhone ↔ Android，同 Wi‑Fi | | | |
+| iPhone ↔ iPhone，同 Wi‑Fi | | | |
+| 行動網路 ↔ 行動網路 | | | |
+| Wi‑Fi ↔ 行動網路 | | | |
+| 10 裝置到齊 | | | |
+| 50 KB 傳輸 | | | |
+| 鎖屏 10 秒 / 60 秒 | | | |
+| 主機離開（關分頁 / 鎖屏 / 斷 Wi‑Fi） | | | |
+
+---
+
+## T1 抽出共用：題庫、螢幕常亮
+
+- [ ] 依賴：無
+- [ ] 檔案：`charades/banks.ts` → `src/games/banks.ts`；`charades/useWakeLock.ts` → `src/lib/useWakeLock.ts`；更新 charades 的 import
+- [ ] 這次的改變：SPEC 寫「第二款遊戲真的用到時才抽出來」，現在用到了。只搬檔，不改邏輯
+- [ ] 看到的結果：比手畫腳的行為完全不變
+- [ ] 單元：`pnpm test` 全綠，`banks.test.ts` 跟著搬
+- [ ] 實機：桌機 Chrome 開 `/charades`，選內建題庫、匯入一份自訂題庫，開始一回合到結束。通過條件：和 main 一樣，console 沒有錯誤
+- [ ] 效能：不適用，只搬檔
+
+## T2 畫布
+
+- [ ] 依賴：無
+- [ ] 檔案：`drawing.ts`、`drawing.test.ts`、`Canvas.tsx`、`Toolbar.tsx`、`CanvasSandbox.tsx`（只在 `import.meta.env.DEV` 掛上，T5 刪除）、`index.tsx`、`registry.ts`
+- [ ] 這次的改變：3:4 畫布，8 色、3 種粗細、橡皮擦、復原、清空。用 Pointer Events，`touch-action: none`。筆畫存成上面的 `Stroke`，畫面由筆畫重畫。橡皮擦是 `destination-out` 的筆畫，所以復原也能復原擦掉的部分。8 色從主題的藍、粉紅油墨出發，加 6 個可辨識的顏色
+- [ ] 看到的結果：開發模式下 `/telephone` 是一張可以畫的畫布
+- [ ] 單元：`drawing.ts` 的座標正規化與還原、復原、清空、序列化來回一致；同一份筆畫在 300px 和 600px 寬重畫，取樣點的位置一致
+- [ ] 實機：iPhone 和 Android 各畫 30 秒，換色、換粗細、擦、復原 5 次、清空。通過條件：畫筆跟手、頁面不捲動不縮放、復原一步撤一筆、轉橫再轉直內容不變
+- [ ] 效能：指標是連續作畫時的長影格比例。工具用 chrome-devtools trace（桌機 4 倍 CPU 降速）加 Android 遠端除錯。基準先量同一頁的空白畫布。超過 16.7 ms 的影格多於 5% 就算失敗。另量 90 秒塗鴉序列化後的大小，超過 64 KB 算失敗
+
+## T3 連線：開房、房號、QR、加入
+
+- [ ] 依賴：T0 結果通過（至少 A1、A3、A5）
+- [ ] 檔案：見上表。新增依賴 `trystero`（0.27.0）和 `uqr`（產生 QR SVG，零依賴）
+- [ ] 這次的改變：`net.ts` 包住 Trystero，只露出 `send`、`onMessage`、`onPeer`；`appId` 用網站網域，房間名用房號。主機按「開房」產生 4 碼房號，畫面顯示房號和 QR（連到 `/telephone?room=1234`）。玩家輸入房號或掃 QR 加入。房號重複時（另一台主機已在該房），主機自動換號
+- [ ] 看到的結果：主機畫面顯示「已連線 N 人」，玩家畫面顯示「已連上主機」；離線時顯示「需要網路連線」
+- [ ] 單元：房號是 4 位數字（D2）；`protocol.ts` 對格式錯誤的訊息回傳失敗
+- [ ] 實機：兩支手機同 Wi‑Fi，A 開房，B 掃 QR；C 手動輸入房號。通過條件：A 看到 2 人，B、C 看到已連上；B 重整頁面後 A 仍是 2 人
+- [ ] 效能：指標是按下加入到主機看到玩家的時間。基準是 T0 的 A3 p50。超過基準兩倍或超過 10 秒算失敗
+
+## T4 玩家暱稱與大廳名單
+
+- [ ] 依賴：T3
+- [ ] 檔案：`player.ts`、`player.test.ts`、`NameForm.tsx`、`Lobby.tsx`、`protocol.ts`、`index.tsx`
+- [ ] 這次的改變：進房前填暱稱，存在 localStorage，下次自動帶入。第一次進遊戲時產生 `PlayerId` 存起來。玩家連上後送 `hello`，主機維護名單並廣播 `roster`。主機也是玩家。第 11 人收到「房間已滿」。滿 3 人才能按開始
+- [ ] 看到的結果：所有手機看到相同的名單，主機標上「主機」
+- [ ] 單元：暱稱讀寫、去頭尾空白、長度上限；名單加入、重複 `hello` 不會多一人、滿 10 人拒絕
+- [ ] 實機：3 支裝置進房，看名單一致；關掉其中一支重開，暱稱自動帶入。通過條件：名單一致，開始鈕在第 3 人進來時才亮
+- [ ] 效能：不適用，名單訊息小於 1 KB
+
+## T5 流程：題庫模式，畫／猜輪轉與計時
+
+- [ ] 依賴：T1、T2、T4
+- [ ] 檔案：`chain.ts`、`game.ts`、`Step.tsx`、`Setup.tsx`、`protocol.ts`、`index.tsx`；刪除 `CanvasSandbox.tsx`
+- [ ] 這次的改變：`game.ts` 是主機的純 reducer（上面的 `HostState`）。主機選題庫分類與秒數（畫 90、猜 60，可調）。開始時從題庫不重複抽 N 題。每一步主機送 `task` 給每位玩家，玩家看到題目或上一頁，在畫布上畫或寫。時間到自動送出。全員送出就推進下一步，不等時間到（D3）。N 步結束後進入「全部完成」畫面（回顧在 T6）。遊戲中開啟螢幕常亮
+- [ ] 看到的結果：3 人可以從開房玩到最後一步
+- [ ] 單元：`chain.ts` 對 N = 3…10 驗證每條鏈經過每人一次、最後一步完畢後回到出題者；`game.ts` 驗證時間到填空白、重複送出只算一次、舊步驟的 `submit` 被忽略
+- [ ] 實機：3 支裝置玩完一局，其中一人刻意不送出。通過條件：每人每步看到的內容符合算式；不送出的人那一頁是空白；畫 90 秒倒數跑完會自動送出
+- [ ] 效能：指標是主機推進到所有玩家顯示新題目的時間，10 裝置。超過 2 秒算失敗。基準是 T0 的 A5 傳輸時間
+
+## T6 回顧
+
+- [ ] 依賴：T5
+- [ ] 檔案：`Review.tsx`、`game.ts`、`protocol.ts`、`index.tsx`
+- [ ] 這次的改變：主機有「下一頁」「上一頁」。每翻一頁，主機廣播 `review { chain, page, content }`，只送這一頁的內容，不一次送全部（10 人時全部約 100 張圖）。玩家手機同步顯示同一條鏈到目前這頁，前面的步驟留在畫面上（D6）。翻完最後一條鏈，主機可以「再玩一局」回到大廳，名單保留
+- [ ] 看到的結果：所有手機同步翻頁
+- [ ] 單元：翻頁邊界（第一頁不能往前、最後一條鏈最後一頁後是結束）
+- [ ] 實機：3 支裝置玩完一局後翻完所有鏈。通過條件：每次翻頁三支畫面一致，內容與當時畫的一致
+- [ ] 效能：指標是主機按下一頁到玩家顯示的時間。超過 1 秒算失敗
+
+## T7 自己出題模式
+
+- [ ] 依賴：T6
+- [ ] 檔案：`game.ts`、`chain.ts`、`Setup.tsx`、`Step.tsx`、`protocol.ts`
+- [ ] 這次的改變：主機選「自己出題」時，正式開始前多一步「寫題目」，每人在畫布上手寫自己的題目，存成 `Prompt { kind: 'hand' }`。之後的第 0 到 N−1 步和題庫模式完全相同（D1 已定案）
+- [ ] 看到的結果：主機設定頁可以切換兩種出題方式
+- [ ] 單元：自己出題時沒寫的人，題目是空白，流程照常
+- [ ] 實機：3 支裝置用自己出題玩一局到回顧。通過條件：回顧第一頁顯示手寫題目
+- [ ] 效能：不適用，訊息量與 T5 相同
+
+## T8 斷線保留位置與重新加入
+
+- [ ] 依賴：T7
+- [ ] 檔案：`game.ts`、`net.ts`、`protocol.ts`、`index.tsx`、`Lobby.tsx`
+- [ ] 這次的改變：主機收到玩家離線時，把他標成 `online: false`，位置保留，名單顯示「離線」。輪到他時直接記空白（T5 已會在截止時填空白；這裡讓主機不再等他，全員判斷只算在線的人）。同一個 `PlayerId` 重新 `hello` 時，主機送當下的 `task`（剩餘時間照算）或當下的 `review` 頁。遊戲中途不接受新玩家。手機回到前景時，依 A6 結果決定是否手動重新加入
+- [ ] 看到的結果：鎖屏的人解鎖後回到遊戲，接著玩
+- [ ] 單元：離線玩家不擋推進；重連後拿到當前步驟；陌生 `PlayerId` 在遊戲中被拒
+- [ ] 實機：4 支裝置。第 1 步時 D 鎖屏 60 秒再解鎖；第 2 步時 C 關掉分頁再從 QR 進來。通過條件：D 離線期間那一頁是空白，解鎖後看到當前步驟；C 回來暱稱和位置不變
+- [ ] 效能：指標是解鎖到畫面回到當前步驟的時間。基準是 T0 的 A6。超過 10 秒算失敗
+
+## T9 主機斷線時換主機
+
+- [ ] 依賴：T8
+- [ ] 檔案：`host.ts`、`host.test.ts`、`net.ts`、`protocol.ts`、`index.tsx`
+- [ ] 這次的改變：主機每次狀態改變都廣播 `replica`，每位玩家保存一份最新的 `HostState`。主機離線超過寬限時間（依 A8 的數字訂，暫定 10 秒），名單上排最前面的在線玩家接手：`term + 1`，用備份的狀態繼續，計時照備份的剩餘時間重新起算，廣播新的 `roster`。舊主機回來時看到更大的 `term`，自動變成一般玩家，位置和暱稱不變。大廳和遊戲中都適用。誰接手由名單順序決定，不需要投票
+- [ ] 看到的結果：主機離開後，所有人畫面短暫顯示「主機離線，換人接手中」，然後新主機的手機出現主機按鈕，遊戲接著進行
+- [ ] 單元：`host.ts` 的接手人選擇（略過離線者）；`term` 較小的訊息被忽略；舊主機回來後降為玩家；備份狀態接手後，下一步的內容和原主機會算出的一樣
+- [ ] 實機：4 支裝置。第 2 步時主機 A 關掉分頁：B 接手，遊戲進到回顧，A 的那幾頁照常顯示。再玩一局，回顧時主機 B 鎖屏 60 秒：C 接手；B 解鎖後是一般玩家。通過條件：沒有人卡住、沒有兩台同時當主機、回顧內容完整
+- [ ] 效能：指標一是主機離開到新主機出現的時間，門檻是寬限時間再加 5 秒。指標二是一局 10 人遊戲 `replica` 的總傳輸量；超過 30 MB 就改成只備份給接下來 2 位接手人
+
+---
+
+## 已定案的決策（2026-12-23）
+
+| id | 問題 | 決定 |
+|----|------|------|
+| D1 | 自己出題時，手寫題目算第 0 步，還是第 0 步之前多一步？ | 多一步「寫題目」，之後兩種模式步驟完全一樣 |
+| D2 | 4 碼房號用數字還是英文字母？ | 純數字，手機跳數字鍵盤 |
+| D3 | 全員都送出時，要不要不等時間到就進下一步？ | 要 |
+| D4 | 主機斷線怎麼辦？ | 先嘗試換主機（T9）。如果 A8 驗不過或 T9 實機不穩，退回「主機斷線就結束遊戲」，退回前先問你 |
+| D5 | 行動網路連不上時（A2），要做什麼？ | 只顯示「請連同一個 Wi‑Fi」，不接 TURN |
+| D6 | 回顧時翻一頁是顯示一步，還是一整條鏈？ | 一次顯示一步，前面的步驟留在畫面上 |
+
+## 還沒證明的事
+
+- 換主機有一個取捨：主機也是玩家，鎖屏超過寬限時間就會被換掉。舊主機回來會變成一般玩家，遊戲不會中斷，但主機身分不會還給他
+- A1–A8 都還沒在實機上量過。T3 之後的效能門檻都以 T0 的數字為基準，T0 沒跑之前，這些門檻只是暫定
+- 部署到 Cloudflare Pages 後，Service Worker 快取與 Trystero 的連線是否互相干擾，計畫裡沒有專門驗證，會在 T3 的實機步驟順便觀察
