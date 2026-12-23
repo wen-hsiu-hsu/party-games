@@ -1,4 +1,4 @@
-import { useReducer, useState } from 'react'
+import { useEffect, useReducer, useState } from 'react'
 import {
   builtinBanks,
   loadCustomBanks,
@@ -7,9 +7,11 @@ import {
 } from './banks'
 import { prepareAudio } from './audio'
 import Countdown from './Countdown'
+import { enterLandscape, leaveLandscape, usePortrait } from './device'
 import Ended from './Ended'
 import ImportBank from './ImportBank'
 import Playing from './Playing'
+import RotatePrompt from './RotatePrompt'
 import { initialRound, roundReducer } from './round'
 import Setup from './Setup'
 import { useWakeLock } from './useWakeLock'
@@ -21,13 +23,21 @@ export default function Charades() {
   const [seconds, setSeconds] = useState(60)
   const [importing, setImporting] = useState(false)
 
-  useWakeLock(round.phase === 'countdown' || round.phase === 'playing')
+  const portrait = usePortrait()
+  const inRound = round.phase === 'countdown' || round.phase === 'playing'
+
+  useWakeLock(inRound)
+
+  useEffect(() => {
+    if (inRound) return leaveLandscape
+  }, [inRound])
 
   const banks = [...builtinBanks, ...customBanks]
   const bank = banks.find(({ id }) => id === bankId) ?? builtinBanks[0]
 
   function start() {
     prepareAudio()
+    enterLandscape()
     dispatch({ type: 'start', words: bank.words, seconds })
   }
 
@@ -50,12 +60,19 @@ export default function Charades() {
   }
 
   if (round.phase === 'countdown' || round.phase === 'playing') {
+    const counting = round.phase === 'countdown'
     return (
       <div className="fixed inset-0 z-50 bg-background">
-        {round.phase === 'countdown' ? (
-          <Countdown dispatch={dispatch} />
+        {counting ? (
+          !portrait && <Countdown dispatch={dispatch} />
         ) : (
-          <Playing round={round} dispatch={dispatch} />
+          <Playing round={round} dispatch={dispatch} active={!portrait} />
+        )}
+        {portrait && (
+          <RotatePrompt
+            leaveLabel={counting ? '取消' : '結束'}
+            onLeave={() => dispatch({ type: counting ? 'reset' : 'timeUp' })}
+          />
         )}
       </div>
     )

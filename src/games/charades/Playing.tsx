@@ -12,9 +12,10 @@ type Answer = 'correct' | 'skip'
 type Props = {
   round: Extract<RoundState, { phase: 'playing' }>
   dispatch: Dispatch<RoundAction>
+  active: boolean
 }
 
-export default function Playing({ round, dispatch }: Props) {
+export default function Playing({ round, dispatch, active }: Props) {
   const [now, setNow] = useState(() => Date.now())
   const [flash, setFlash] = useState<Answer | null>(null)
   const remaining = Math.max(0, Math.ceil((round.endsAt - now) / 1000))
@@ -40,7 +41,7 @@ export default function Playing({ round, dispatch }: Props) {
   }, [flash])
 
   function answer(kind: Answer) {
-    if (flash) return
+    if (flash || !active) return
     if (kind === 'skip' && round.skipsLeft === 0) {
       deniedTone()
       return
