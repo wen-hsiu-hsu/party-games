@@ -47,7 +47,7 @@ export default function ImportBank({ onSave, onCancel }: Props) {
         <p className="text-muted-foreground">
           貼到任何 AI 對話框，並把「＿＿＿」改成你想要的主題。
         </p>
-        <pre className="max-h-56 overflow-y-auto rounded-xl bg-card p-3 text-sm leading-relaxed break-words whitespace-pre-wrap select-text ring-1 ring-foreground/10">
+        <pre className="rounded-xl bg-card p-3 text-sm font-sans leading-relaxed break-words whitespace-pre-wrap select-text ring-1 ring-foreground/10">
           {aiPrompt}
         </pre>
         <div className="flex items-center gap-3">
@@ -71,6 +71,7 @@ export default function ImportBank({ onSave, onCancel }: Props) {
           2. 貼上 AI 的回覆
         </h2>
         <Textarea
+          className="min-h-32"
           rows={6}
           value={text}
           onChange={(event) => {

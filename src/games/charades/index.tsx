@@ -1,14 +1,71 @@
-import { ChevronLeft } from 'lucide-react'
-import { Link } from 'react-router'
+import { useReducer, useState } from 'react'
+import {
+  builtinBanks,
+  loadCustomBanks,
+  saveCustomBanks,
+  type WordBank,
+} from './banks'
+import { prepareAudio } from './audio'
+import Ended from './Ended'
+import ImportBank from './ImportBank'
+import Playing from './Playing'
+import { initialRound, roundReducer } from './round'
+import Setup from './Setup'
 
 export default function Charades() {
+  const [round, dispatch] = useReducer(roundReducer, initialRound)
+  const [customBanks, setCustomBanks] = useState(loadCustomBanks)
+  const [bankId, setBankId] = useState(builtinBanks[0].id)
+  const [seconds, setSeconds] = useState(60)
+  const [importing, setImporting] = useState(false)
+
+  const banks = [...builtinBanks, ...customBanks]
+  const bank = banks.find(({ id }) => id === bankId) ?? builtinBanks[0]
+
+  function start() {
+    prepareAudio()
+    dispatch({ type: 'start', words: bank.words, seconds, now: Date.now() })
+  }
+
+  function updateCustomBanks(next: WordBank[]) {
+    setCustomBanks(next)
+    saveCustomBanks(next)
+  }
+
+  function saveImported(imported: { name: string; words: string[] }) {
+    const id = `custom-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+    updateCustomBanks([...customBanks, { id, ...imported, custom: true }])
+    setBankId(id)
+    setImporting(false)
+  }
+
+  function deleteBank(target: WordBank) {
+    if (!window.confirm(`刪除題庫「${target.name}」？`)) return
+    updateCustomBanks(customBanks.filter(({ id }) => id !== target.id))
+    if (bankId === target.id) setBankId(builtinBanks[0].id)
+  }
+
+  if (round.phase === 'playing') return <Playing round={round} dispatch={dispatch} />
+  if (round.phase === 'ended') {
+    return (
+      <Ended
+        results={round.results}
+        onAgain={start}
+        onSetup={() => dispatch({ type: 'reset' })}
+      />
+    )
+  }
+  if (importing) return <ImportBank onSave={saveImported} onCancel={() => setImporting(false)} />
   return (
-    <main className="flex flex-1 flex-col gap-4 py-4">
-      <Link to="/" className="flex h-11 w-fit items-center gap-1 text-muted-foreground">
-        <ChevronLeft className="size-5" aria-hidden="true" />
-        首頁
-      </Link>
-      <h1 className="text-2xl font-bold">比手畫腳</h1>
-    </main>
+    <Setup
+      banks={banks}
+      bankId={bank.id}
+      seconds={seconds}
+      onBank={setBankId}
+      onSeconds={setSeconds}
+      onDeleteBank={deleteBank}
+      onImport={() => setImporting(true)}
+      onStart={start}
+    />
   )
 }
