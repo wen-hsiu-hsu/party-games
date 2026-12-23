@@ -20,7 +20,6 @@ export default defineConfig(({ mode }) => ({
         start_url: '/',
         scope: '/',
         display: 'fullscreen',
-        orientation: 'portrait',
         theme_color: '#1b1530',
         background_color: '#1b1530',
         icons: [

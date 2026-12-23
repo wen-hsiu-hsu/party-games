@@ -45,7 +45,7 @@ export default function Setup({
 
       <fieldset className="flex flex-col gap-3">
         <legend className="mb-3 text-lg font-bold">選擇題庫</legend>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-3 landscape:grid-cols-5">
           {banks.map((bank) => (
             <div key={bank.id} className="relative">
               <label className={cn(optionClass, 'flex min-h-16 flex-col justify-center px-4 py-2')}>
@@ -103,10 +103,12 @@ export default function Setup({
         </div>
       </fieldset>
 
-      <Button size="lg" className="mt-auto h-16 text-xl font-bold" onClick={onStart}>
-        <Play aria-hidden="true" />
-        開始
-      </Button>
+      <div className="sticky bottom-0 -mx-4 mt-auto bg-background/95 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <Button size="lg" className="h-16 w-full text-xl font-bold" onClick={onStart}>
+          <Play aria-hidden="true" />
+          開始
+        </Button>
+      </div>
     </main>
   )
 }

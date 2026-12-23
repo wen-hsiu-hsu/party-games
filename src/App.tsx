@@ -8,7 +8,7 @@ const gameRoutes = games.map(({ id, load }) => ({ id, Game: lazy(load) }))
 export default function App() {
   return (
     <BrowserRouter>
-      <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col px-4 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]">
+      <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col landscape:max-w-3xl px-4 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))]">
         <Suspense
           fallback={<p className="py-24 text-center text-muted-foreground">載入中…</p>}
         >

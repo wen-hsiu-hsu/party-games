@@ -13,7 +13,7 @@ type Props = {
 export default function Ended({ results, onAgain, onSetup }: Props) {
   return (
     <main className="flex flex-1 flex-col gap-4 pt-4">
-      <h1 className="text-center text-4xl font-bold">
+      <h1 className="text-center text-4xl font-bold landscape:text-3xl">
         答對 <span className="text-primary tabular-nums">{score(results)}</span> 題
       </h1>
 
@@ -43,11 +43,11 @@ export default function Ended({ results, onAgain, onSetup }: Props) {
         </ol>
       )}
 
-      <div className="sticky bottom-0 -mx-4 mt-auto flex flex-col gap-3 bg-background/95 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
-        <Button size="lg" onClick={onAgain}>
+      <div className="sticky bottom-0 -mx-4 mt-auto flex flex-col gap-3 bg-background/95 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] landscape:flex-row">
+        <Button size="lg" className="landscape:h-11 landscape:flex-1" onClick={onAgain}>
           再玩一回合
         </Button>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-3 landscape:flex-1">
           <Button variant="secondary" onClick={onSetup}>
             回設定
           </Button>
