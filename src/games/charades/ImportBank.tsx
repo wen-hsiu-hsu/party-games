@@ -4,7 +4,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Textarea } from '@/components/ui/textarea'
-import { aiPrompt, parseBank, type ParseResult } from './banks'
+import { aiPrompt, parseBank, type ParseResult } from '@/games/banks'
 
 type Props = {
   onSave: (bank: { name: string; words: string[] }) => void

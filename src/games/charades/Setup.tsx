@@ -2,7 +2,7 @@ import { Check, ChevronLeft, Play, Plus, Trash2 } from 'lucide-react'
 import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import type { WordBank } from './banks'
+import type { WordBank } from '@/games/banks'
 
 const SECONDS_CHOICES = [30, 60, 90, 120]
 

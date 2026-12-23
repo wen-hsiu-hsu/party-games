@@ -4,7 +4,7 @@ import {
   loadCustomBanks,
   saveCustomBanks,
   type WordBank,
-} from './banks'
+} from '@/games/banks'
 import { prepareAudio } from './audio'
 import Countdown from './Countdown'
 import { enterLandscape, leaveLandscape, usePortrait } from './device'
@@ -14,7 +14,7 @@ import Playing from './Playing'
 import RotatePrompt from './RotatePrompt'
 import { initialRound, roundReducer } from './round'
 import Setup from './Setup'
-import { useWakeLock } from './useWakeLock'
+import { useWakeLock } from '@/lib/useWakeLock'
 
 export default function Charades() {
   const [round, dispatch] = useReducer(roundReducer, initialRound)
