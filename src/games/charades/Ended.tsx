@@ -20,26 +20,28 @@ export default function Ended({ results, onAgain, onSetup }: Props) {
       {results.length === 0 ? (
         <p className="py-8 text-center text-muted-foreground">這回合還沒有題目就結束了</p>
       ) : (
-        <ol className="flex flex-col gap-2" aria-label="這回合的題目">
-          {results.map(({ word, outcome }, i) => (
-            <li
-              key={i}
-              className="flex min-h-14 items-center justify-between gap-3 rounded-xl bg-card px-4 py-2 ring-1 ring-foreground/10"
-            >
-              <span className="text-xl font-bold break-words">{word}</span>
-              {outcome === 'correct' ? (
-                <span className="flex shrink-0 items-center gap-1 font-medium text-success">
-                  <Check className="size-5" aria-hidden="true" />
-                  答對
-                </span>
-              ) : (
-                <span className="flex shrink-0 items-center gap-1 font-medium text-muted-foreground">
-                  <SkipForward className="size-5" aria-hidden="true" />
-                  跳過
-                </span>
-              )}
-            </li>
-          ))}
+        <ol className="flex flex-wrap content-start gap-2" aria-label="這回合的題目">
+          {results.map(({ word, outcome }, i) =>
+            outcome === 'correct' ? (
+              <li
+                key={i}
+                className="flex items-center gap-1.5 rounded-full bg-success/15 px-3.5 py-1.5 text-lg font-bold text-success ring-1 ring-success/40"
+              >
+                <Check className="size-4 shrink-0" aria-hidden="true" />
+                {word}
+                <span className="sr-only">答對</span>
+              </li>
+            ) : (
+              <li
+                key={i}
+                className="flex items-center gap-1.5 rounded-full bg-secondary px-3.5 py-1.5 text-lg font-medium text-muted-foreground"
+              >
+                <SkipForward className="size-4 shrink-0" aria-hidden="true" />
+                {word}
+                <span className="sr-only">跳過</span>
+              </li>
+            ),
+          )}
         </ol>
       )}
 
