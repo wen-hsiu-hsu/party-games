@@ -10,7 +10,7 @@ export default function Home() {
       </div>
       <header className="relative flex flex-col gap-4 pt-12">
         <p className="text-sm font-bold tracking-wider">NO.01 · 手機派對遊戲</p>
-        <h1 className="misprint text-7xl leading-[1.05] font-black">
+        <h1 className="misprint text-7xl leading-[1.05] font-display font-black">
           派對
           <br />
           遊戲
@@ -23,11 +23,11 @@ export default function Home() {
               to={`/${id}`}
               className="flex items-center gap-4 py-5 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:bg-muted"
             >
-              <span className="text-lg font-black text-[var(--pop)] tabular-nums">
+              <span className="text-lg font-display font-black text-[var(--pop)] tabular-nums">
                 {String(i + 1).padStart(2, '0')}
               </span>
               <span className="flex flex-1 flex-col">
-                <span className="text-3xl font-black">{name}</span>
+                <span className="text-3xl font-display font-black">{name}</span>
                 <span className="text-muted-foreground">{players}</span>
               </span>
               <ArrowRight className="size-7" aria-hidden="true" />

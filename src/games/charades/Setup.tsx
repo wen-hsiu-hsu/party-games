@@ -40,11 +40,11 @@ export default function Setup({
         >
           <ChevronLeft className="size-6" aria-hidden="true" />
         </Link>
-        <h1 className="misprint text-4xl font-black">比手畫腳</h1>
+        <h1 className="misprint text-4xl font-display font-black">比手畫腳</h1>
       </header>
 
       <fieldset className="flex flex-col gap-3">
-        <legend className="mb-3 text-lg font-black">選擇題庫</legend>
+        <legend className="mb-3 text-lg font-display font-black">選擇題庫</legend>
         <div className="grid grid-cols-2 gap-3 landscape:grid-cols-5">
           {banks.map((bank) => (
             <div key={bank.id} className="relative">
@@ -56,7 +56,7 @@ export default function Setup({
                   checked={bank.id === bankId}
                   onChange={() => onBank(bank.id)}
                 />
-                <span className={cn('font-black break-words', bank.custom && 'pr-9')}>{bank.name}</span>
+                <span className={cn('font-display font-black break-words', bank.custom && 'pr-9')}>{bank.name}</span>
                 <span className="text-sm opacity-70">{bank.words.length} 題</span>
                 {bank.id === bankId && (
                   <Check className="absolute right-3 bottom-3 size-5" aria-hidden="true" />
@@ -83,7 +83,7 @@ export default function Setup({
       </fieldset>
 
       <fieldset className="flex flex-col gap-3">
-        <legend className="mb-3 text-lg font-black">每回合時間</legend>
+        <legend className="mb-3 text-lg font-display font-black">每回合時間</legend>
         <div className="grid grid-cols-4 gap-2">
           {SECONDS_CHOICES.map((choice) => (
             <label

@@ -16,10 +16,10 @@ export default function Ended({ results, onAgain, onSetup }: Props) {
     <main className="flex flex-1 flex-col gap-4 pt-4">
       <header className="flex items-end gap-3 border-b-2 border-foreground pb-3">
         <h1 className="flex items-end gap-2">
-          <span className="misprint text-8xl leading-[0.85] font-black tracking-tighter tabular-nums landscape:text-7xl">
+          <span className="misprint text-8xl leading-[0.85] font-display font-black tracking-tighter tabular-nums landscape:text-7xl">
             {correct}
           </span>
-          <span className="flex flex-col pb-1 text-xl leading-tight font-black">
+          <span className="flex flex-col pb-1 text-xl leading-tight font-display font-black">
             <span>題</span>
             <span>答對</span>
           </span>
@@ -42,7 +42,7 @@ export default function Ended({ results, onAgain, onSetup }: Props) {
             outcome === 'correct' ? (
               <li
                 key={i}
-                className="rounded-sm border-2 border-foreground bg-foreground px-3 py-1 text-lg font-black text-background"
+                className="rounded-sm border-2 border-foreground bg-foreground px-3 py-1 text-lg font-display font-black text-background"
               >
                 {word}
                 <span className="sr-only">答對</span>

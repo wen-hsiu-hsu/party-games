@@ -27,7 +27,7 @@ export default function Countdown({ dispatch }: Props) {
         key={count}
         role="timer"
         data-motion
-        className="misprint text-[min(40vw,60vh)] leading-none font-black tabular-nums"
+        className="misprint text-[min(40vw,60vh)] leading-none font-display font-black tabular-nums"
         style={{ animation: 'count-pop 400ms both' }}
       >
         {count}

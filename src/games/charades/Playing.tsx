@@ -17,7 +17,7 @@ type Props = {
 }
 
 const wordClass =
-  'text-[clamp(3rem,min(14vw,30vh),9rem)] leading-tight font-black break-words text-balance misprint'
+  'text-[clamp(3rem,min(14vw,30vh),9rem)] leading-tight font-display font-black break-words text-balance misprint'
 
 export default function Playing({ round, dispatch, active }: Props) {
   const [now, setNow] = useState(() => Date.now())
@@ -70,14 +70,14 @@ export default function Playing({ round, dispatch, active }: Props) {
       <button
         type="button"
         onClick={() => answer('correct')}
-        className="absolute inset-y-0 left-0 flex w-1/2 items-end justify-start pb-[max(2.25rem,calc(env(safe-area-inset-bottom)+1.5rem))] pl-[max(2.5rem,calc(env(safe-area-inset-left)+1rem))] text-xl font-black text-[var(--pop)]"
+        className="absolute inset-y-0 left-0 flex w-1/2 items-end justify-start pb-[max(2.25rem,calc(env(safe-area-inset-bottom)+1.5rem))] pl-[max(2.5rem,calc(env(safe-area-inset-left)+1rem))] text-xl font-display font-black text-[var(--pop)]"
       >
         ← 答對
       </button>
       <button
         type="button"
         onClick={() => answer('skip')}
-        className="absolute inset-y-0 right-0 flex w-1/2 items-end justify-end pr-[max(2.5rem,calc(env(safe-area-inset-right)+1rem))] pb-[max(2.25rem,calc(env(safe-area-inset-bottom)+1.5rem))] text-xl font-black"
+        className="absolute inset-y-0 right-0 flex w-1/2 items-end justify-end pr-[max(2.5rem,calc(env(safe-area-inset-right)+1rem))] pb-[max(2.25rem,calc(env(safe-area-inset-bottom)+1.5rem))] text-xl font-display font-black"
       >
         跳過 →
       </button>
@@ -104,7 +104,7 @@ export default function Playing({ round, dispatch, active }: Props) {
         <header className="flex items-start justify-between gap-3">
           <p
             role="timer"
-            className={cn('text-5xl font-black tabular-nums tracking-tight', late && 'text-[var(--pop)]')}
+            className={cn('text-5xl font-display font-black tabular-nums tracking-tight', late && 'text-[var(--pop)]')}
           >
             {remaining}
             <span className="sr-only">秒</span>

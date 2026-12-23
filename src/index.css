@@ -6,7 +6,9 @@
 
 @theme inline {
   --font-heading: var(--font-sans);
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "PingFang TC", "Microsoft JhengHei", sans-serif;
+  /* Bundled at weight 900 only: use it with font-black for headings, words, numbers and stamps. */
+  --font-display: "Noto Sans TC", ui-sans-serif, system-ui, -apple-system, "PingFang TC", "Microsoft JhengHei", sans-serif;
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
@@ -109,6 +111,7 @@
   border-radius: 0.18em;
   padding: 0 0.25em;
   line-height: 1.15;
+  font-family: var(--font-display);
   font-weight: 900;
   white-space: nowrap;
 }
