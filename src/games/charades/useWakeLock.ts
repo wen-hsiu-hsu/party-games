@@ -1,9 +1,9 @@
 import { useEffect } from 'react'
 
 // The browser drops the lock whenever the page is hidden, so take it again when the page is visible.
-export function useWakeLock(): void {
+export function useWakeLock(enabled: boolean): void {
   useEffect(() => {
-    if (!('wakeLock' in navigator)) return
+    if (!enabled || !('wakeLock' in navigator)) return
     let sentinel: WakeLockSentinel | undefined
     let stopped = false
 
@@ -25,5 +25,5 @@ export function useWakeLock(): void {
       document.removeEventListener('visibilitychange', acquire)
       void sentinel?.release()
     }
-  }, [])
+  }, [enabled])
 }

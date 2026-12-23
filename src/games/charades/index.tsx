@@ -12,6 +12,7 @@ import ImportBank from './ImportBank'
 import Playing from './Playing'
 import { initialRound, roundReducer } from './round'
 import Setup from './Setup'
+import { useWakeLock } from './useWakeLock'
 
 export default function Charades() {
   const [round, dispatch] = useReducer(roundReducer, initialRound)
@@ -19,6 +20,8 @@ export default function Charades() {
   const [bankId, setBankId] = useState(builtinBanks[0].id)
   const [seconds, setSeconds] = useState(60)
   const [importing, setImporting] = useState(false)
+
+  useWakeLock(round.phase === 'countdown' || round.phase === 'playing')
 
   const banks = [...builtinBanks, ...customBanks]
   const bank = banks.find(({ id }) => id === bankId) ?? builtinBanks[0]
@@ -46,8 +49,17 @@ export default function Charades() {
     if (bankId === target.id) setBankId(builtinBanks[0].id)
   }
 
-  if (round.phase === 'countdown') return <Countdown dispatch={dispatch} />
-  if (round.phase === 'playing') return <Playing round={round} dispatch={dispatch} />
+  if (round.phase === 'countdown' || round.phase === 'playing') {
+    return (
+      <div className="fixed inset-0 z-50 bg-background">
+        {round.phase === 'countdown' ? (
+          <Countdown dispatch={dispatch} />
+        ) : (
+          <Playing round={round} dispatch={dispatch} />
+        )}
+      </div>
+    )
+  }
   if (round.phase === 'ended') {
     return (
       <Ended
