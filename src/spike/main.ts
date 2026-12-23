@@ -135,7 +135,9 @@ function join() {
     // The selected pair settles shortly after the connection opens.
     setTimeout(async () => {
       await refreshCandidates()
-      if (a && !a.cand) a.cand = peers.get(peerId)?.cand ?? ''
+      const p = peers.get(peerId)
+      if (p) note(`candidate ${p.label} ${p.cand}`)
+      if (a && !a.cand) a.cand = p?.cand ?? ''
       renderAttempts()
     }, 1500)
   })
@@ -246,7 +248,8 @@ $('blob').onclick = async () => {
   await actions.blob.send({ id, payload })
 }
 $('copy').onclick = async () => {
-  const text = [`房號 ${roomInput.value} ${label()} ${navigator.userAgent}`, $('summary').textContent, ...log].join('\n')
+  const rows = attempts.map((a) => `加入 #${a.n} 第一人 ${a.firstMs ?? '–'} ms 到齊 ${a.allMs ?? '–'} ms ${a.cand}`)
+  const text = [`房號 ${roomInput.value} ${label()} ${navigator.userAgent}`, $('summary').textContent, ...rows, ...log].join('\n')
   try {
     await navigator.clipboard.writeText(text)
     note('已複製紀錄')
@@ -265,7 +268,11 @@ $('clearAttempts').onclick = () => {
 }
 
 // ---------- page lifecycle (A6, A8) ----------
-document.addEventListener('visibilitychange', () => note(`visibility ${document.visibilityState}`))
+document.addEventListener('visibilitychange', () => {
+  const sockets = Object.values(getRelaySockets())
+  const open = sockets.filter((s) => s.readyState === WebSocket.OPEN).length
+  note(`visibility ${document.visibilityState}（房內 ${peers.size} 人，relay ${open}/${sockets.length}）`)
+})
 window.addEventListener('pagehide', (e) => note(`pagehide persisted=${e.persisted}`))
 window.addEventListener('pageshow', (e) => note(`pageshow persisted=${e.persisted}`))
 window.addEventListener('online', () => note('online'))

@@ -43,4 +43,7 @@ export default defineConfig(({ mode }) => ({
     mode === 'https' && basicSsl(),
   ],
   resolve: { alias: { '@': path.resolve(import.meta.dirname, 'src') } },
+  // Spike only: the dev client reloads the page when its WebSocket drops, which a phone does on every lock.
+  // Without the WebSocket the T0 page sees what the phone really does after unlocking.
+  server: { ws: mode === 'https' ? false : undefined },
 }))
