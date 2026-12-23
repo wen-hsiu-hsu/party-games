@@ -115,20 +115,27 @@ describe('parseStoredBanks', () => {
 })
 
 describe('builtinBanks', () => {
-  it('has the five required categories', () => {
-    expect(builtinBanks.map((bank) => bank.name)).toEqual(['動物', '電影', '職業', '成語', '日常動作'])
+  it('has the built-in categories in order', () => {
+    expect(builtinBanks.map((bank) => bank.name)).toEqual([
+      '動物', '電影', '職業', '成語', '日常動作', '運動', '食物', '台灣在地',
+    ])
   })
 
   it.each(builtinBanks.map((bank) => [bank.name, bank] as const))(
-    '%s has 30-50 unique non-empty words',
+    '%s has 60-100 unique non-empty words',
     (_name, bank) => {
-      expect(bank.words.length).toBeGreaterThanOrEqual(30)
-      expect(bank.words.length).toBeLessThanOrEqual(50)
+      expect(bank.words.length).toBeGreaterThanOrEqual(60)
+      expect(bank.words.length).toBeLessThanOrEqual(100)
       expect(new Set(bank.words).size).toBe(bank.words.length)
       expect(bank.words.every((word) => word.trim() === word && word.length > 0)).toBe(true)
       expect(bank.custom).toBe(false)
     },
   )
+
+  it('never repeats a word across categories', () => {
+    const words = builtinBanks.flatMap((bank) => bank.words)
+    expect(new Set(words).size).toBe(words.length)
+  })
 
   it('has unique ids', () => {
     expect(new Set(builtinBanks.map((bank) => bank.id)).size).toBe(builtinBanks.length)
