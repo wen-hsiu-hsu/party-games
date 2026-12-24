@@ -1,9 +1,15 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { joinNet } from './net'
+import { useWakeLock } from '@/lib/useWakeLock'
+import type { Task } from './game'
+import { joinNet, type Net } from './net'
 import type { Player } from './player'
 import { pickHost } from './protocol'
 import type { RoomCode } from './roomCode'
+import Step from './Step'
+
+/** Where the game stands, as one host last told us. `endsAt` is on this phone's clock. */
+type Play = { task: Task; submitted: number } | 'done'
 
 const SLOW_MS = 15_000
 
@@ -26,10 +32,13 @@ export default function Join({ self, code, online, onLeave }: Props) {
   // What each peer last told us about the lobby. Only the followed host's entry is shown.
   const [lobbies, setLobbies] = useState<ReadonlyMap<string, readonly Player[] | 'full'>>(new Map())
   const [slow, setSlow] = useState(false)
+  const [plays, setPlays] = useState<ReadonlyMap<string, Play>>(new Map())
+  const netRef = useRef<Net | null>(null)
 
   useEffect(() => {
     if (!online) return
     const net = joinNet(code)
+    netRef.current = net
     net.onMessage((msg, from) => {
       if (msg.type === 'host') {
         setHosts((prev) => new Map(prev).set(from, msg.openedAt))
@@ -39,25 +48,65 @@ export default function Join({ self, code, online, onLeave }: Props) {
         setLobbies((prev) => (prev.get(from) === 'full' ? prev : new Map(prev).set(from, msg.players)))
       } else if (msg.type === 'full') {
         setLobbies((prev) => new Map(prev).set(from, 'full'))
+      } else if (msg.type === 'task') {
+        const task: Task = { step: msg.step, total: msg.total, kind: msg.kind, show: msg.show, endsAt: Date.now() + msg.remainingMs }
+        setPlays((prev) => new Map(prev).set(from, { task, submitted: 0 }))
+      } else if (msg.type === 'progress') {
+        setPlays((prev) => {
+          const play = prev.get(from)
+          if (play === undefined || play === 'done' || play.task.step !== msg.step) return prev
+          return new Map(prev).set(from, { ...play, submitted: msg.submitted.length })
+        })
+      } else if (msg.type === 'done') {
+        setPlays((prev) => new Map(prev).set(from, 'done'))
       }
     })
     net.onPeer((e) => {
       if (e.kind !== 'leave') return
       setHosts((prev) => without(prev, e.peer))
       setLobbies((prev) => without(prev, e.peer))
+      setPlays((prev) => without(prev, e.peer))
     })
     const timer = setTimeout(() => setSlow(true), SLOW_MS)
     return () => {
       clearTimeout(timer)
+      netRef.current = null
       net.leave()
       setHosts(new Map())
       setLobbies(new Map())
+      setPlays(new Map())
       setSlow(false)
     }
   }, [code, online, self.id, self.name])
 
   const host = pickHost(hosts)
   const lobby = host === null ? undefined : lobbies.get(host)
+  const play = host === null ? undefined : plays.get(host)
+  useWakeLock(play !== undefined)
+
+  if (host !== null && play !== undefined && play !== 'done') {
+    return (
+      <Step
+        key={play.task.step}
+        task={play.task}
+        submitted={play.submitted}
+        onSubmit={(drawing) => netRef.current?.send({ type: 'submit', step: play.task.step, drawing }, host)}
+      />
+    )
+  }
+  if (play === 'done') {
+    return (
+      <main className="flex flex-1 flex-col gap-6 py-2">
+        <div className="flex flex-1 flex-col items-center justify-center gap-4">
+          <p role="status" className="stamp text-5xl">全部完成</p>
+          <p className="text-lg text-muted-foreground">每條傳話都回到出題者手上了</p>
+        </div>
+        <Button variant="outline" size="lg" className="w-full" onClick={onLeave}>
+          離開
+        </Button>
+      </main>
+    )
+  }
 
   return (
     <main className="flex flex-1 flex-col gap-6 py-2">

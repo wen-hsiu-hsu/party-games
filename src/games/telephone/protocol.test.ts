@@ -184,3 +184,50 @@ describe('pickHost', () => {
     expect(pickHost(backward)).toBe('aaa')
   })
 })
+
+const stroke = { color: 1, size: 2, erase: false, pts: [0, 0, 1000, 1000] }
+
+describe('game messages', () => {
+  it('accepts a submit with a drawing, a blank one included', () => {
+    expect(parseMsg({ type: 'submit', step: 2, drawing: [stroke] })).toEqual({ type: 'submit', step: 2, drawing: [stroke] })
+    expect(parseMsg({ type: 'submit', step: 0, drawing: [] })).toEqual({ type: 'submit', step: 0, drawing: [] })
+  })
+
+  it('accepts a task that shows a word or a drawing', () => {
+    const base = { type: 'task', term: 0, step: 1, total: 3, kind: 'guess', remainingMs: 59_000 }
+    expect(parseMsg({ ...base, show: { kind: 'drawing', drawing: [stroke] } })).toEqual({
+      ...base,
+      show: { kind: 'drawing', drawing: [stroke] },
+    })
+    expect(parseMsg({ ...base, step: 0, kind: 'draw', show: { kind: 'word', word: '貓' } })).toMatchObject({
+      show: { kind: 'word', word: '貓' },
+    })
+  })
+
+  it('accepts progress and done', () => {
+    expect(parseMsg({ type: 'progress', term: 0, step: 1, submitted: [pid(1), pid(2)] })).toEqual({
+      type: 'progress',
+      term: 0,
+      step: 1,
+      submitted: [pid(1), pid(2)],
+    })
+    expect(parseMsg({ type: 'done', term: 0 })).toEqual({ type: 'done', term: 0 })
+  })
+
+  const task = { type: 'task', term: 0, step: 0, total: 3, kind: 'draw', remainingMs: 1, show: { kind: 'word', word: 'a' } }
+  it.each([
+    ['a submit without a drawing', { type: 'submit', step: 0 }],
+    ['a submit with a bad stroke', { type: 'submit', step: 0, drawing: [{ ...stroke, color: 99 }] }],
+    ['a submit with a negative step', { type: 'submit', step: -1, drawing: [] }],
+    ['a task with an unknown kind', { ...task, kind: 'write' }],
+    ['a task past the last step', { ...task, step: 3 }],
+    ['a task with an empty word', { ...task, show: { kind: 'word', word: '' } }],
+    ['a task with an unknown show', { ...task, show: { kind: 'video' } }],
+    ['a task with a bad drawing', { ...task, show: { kind: 'drawing', drawing: 'x' } }],
+    ['a task with negative time left', { ...task, remainingMs: -5 }],
+    ['progress with a bad player id', { type: 'progress', term: 0, step: 0, submitted: ['nope'] }],
+    ['done without a term', { type: 'done' }],
+  ])('returns null for %s', (_name, raw) => {
+    expect(parseMsg(raw)).toBeNull()
+  })
+})

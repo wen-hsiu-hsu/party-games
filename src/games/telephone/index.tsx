@@ -2,7 +2,6 @@ import { useState, useSyncExternalStore } from 'react'
 import { ChevronLeft } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router'
 import { Button } from '@/components/ui/button'
-import CanvasSandbox from './CanvasSandbox'
 import Join from './Join'
 import Lobby from './Lobby'
 import NameForm from './NameForm'
@@ -20,7 +19,7 @@ function subscribeOnline(onChange: () => void) {
 
 const getOnline = () => navigator.onLine
 
-type View = 'menu' | 'host' | 'canvas'
+type View = 'menu' | 'host'
 
 export default function Telephone() {
   const online = useSyncExternalStore(subscribeOnline, getOnline)
@@ -50,7 +49,6 @@ export default function Telephone() {
   const room = parseRoomCode(params.get('room') ?? '')
   if (room) return <Join self={self} code={room} online={online} onLeave={() => setParams({}, { replace: true })} />
   if (view === 'host') return <Lobby self={self} online={online} onClose={() => setView('menu')} />
-  if (view === 'canvas') return <CanvasSandbox />
 
   return (
     <Menu
@@ -58,7 +56,6 @@ export default function Telephone() {
       name={name}
       onEditName={() => setEditing(true)}
       onHost={() => setView('host')}
-      onCanvas={() => setView('canvas')}
       onJoin={(code) => setParams({ room: code }, { replace: true })}
     />
   )
@@ -69,11 +66,10 @@ type MenuProps = {
   name: string
   onEditName: () => void
   onHost: () => void
-  onCanvas: () => void
   onJoin: (code: string) => void
 }
 
-function Menu({ online, name, onEditName, onHost, onCanvas, onJoin }: MenuProps) {
+function Menu({ online, name, onEditName, onHost, onJoin }: MenuProps) {
   const [input, setInput] = useState('')
   const code = parseRoomCode(input)
 
@@ -135,12 +131,6 @@ function Menu({ online, name, onEditName, onHost, onCanvas, onJoin }: MenuProps)
           </Button>
         </div>
       </form>
-
-      {import.meta.env.DEV && (
-        <Button variant="outline" className="mt-auto self-start" onClick={onCanvas}>
-          畫布（開發用）
-        </Button>
-      )}
     </main>
   )
 }

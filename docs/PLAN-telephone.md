@@ -38,7 +38,7 @@ T1、T2 和 T0 可以平行。T5 之後都改 `game.ts` 的狀態機，所以串
 | T2 | `src/games/telephone/drawing.ts`、`drawing.test.ts`、`Canvas.tsx`、`Toolbar.tsx`、`index.tsx`、`src/games/registry.ts` |
 | T3 | `package.json`（`trystero`、`uqr`）、`src/games/telephone/net.ts`、`protocol.ts`、`protocol.test.ts`、`roomCode.ts`、`roomCode.test.ts`、`Lobby.tsx`、`Join.tsx`、`index.tsx`、`src/games/registry.ts` |
 | T4 | `player.ts`、`player.test.ts`、`NameForm.tsx`、`Lobby.tsx`、`protocol.ts`、`index.tsx` |
-| T5 | `chain.ts`、`chain.test.ts`、`game.ts`、`game.test.ts`、`Step.tsx`、`Setup.tsx`、`protocol.ts`、`index.tsx`；刪除 T2 的 `CanvasSandbox.tsx` |
+| T5 | `chain.ts`、`chain.test.ts`、`game.ts`、`game.test.ts`、`Step.tsx`、`Setup.tsx`、`protocol.ts`、`index.tsx`、`Lobby.tsx`、`Join.tsx`、`Canvas.tsx`；刪除 T2 的 `CanvasSandbox.tsx` |
 | T6 | `Review.tsx`、`game.ts`、`game.test.ts`、`protocol.ts`、`index.tsx` |
 | T7 | `game.ts`、`game.test.ts`、`chain.ts`、`Setup.tsx`、`Step.tsx`、`protocol.ts` |
 | T8 | `game.ts`、`game.test.ts`、`net.ts`、`protocol.ts`、`index.tsx`、`Lobby.tsx` |
@@ -186,15 +186,15 @@ T0 做法：在 `spike/webrtc` 分支加一個只有按鈕和數字的頁面，�
 - [ ] 實機：3 支裝置進房，看名單一致；關掉其中一支重開，暱稱自動帶入。通過條件：名單一致，開始鈕在第 3 人進來時才亮。桌機結果（2026-12-24）：chrome-devtools 3 個 isolated context，房號 3408，A 開房、B 走 QR 連結、C 手動輸入，三台名單都是「阿明、小美🎨、大雄」，開始鈕在第 3 人時由「還差 2 人」變成「開始」。B 重整後不再問暱稱，主機每 100 ms 取樣 95 次，名單沒有重複過；但 B 重整時主機有 2.1 秒只剩 2 人，B 回來後排到最後。手機留到驗收
 - [x] 效能：不適用，名單訊息小於 1 KB
 
-## T5 流程：題庫模式，畫／猜輪轉與計時
+## T5 流程：題庫模式，畫／猜輪轉與計時（PR 待合併）
 
-- [ ] 依賴：T1、T2、T4
-- [ ] 檔案：`chain.ts`、`game.ts`、`Step.tsx`、`Setup.tsx`、`protocol.ts`、`index.tsx`；刪除 `CanvasSandbox.tsx`
-- [ ] 這次的改變：`game.ts` 是主機的純 reducer（上面的 `HostState`）。主機選題庫分類與秒數（畫 90、猜 60，可調）。開始時從題庫不重複抽 N 題。每一步主機送 `task` 給每位玩家，玩家看到題目或上一頁，在畫布上畫或寫。時間到自動送出。全員送出就推進下一步，不等時間到（D3）。N 步結束後進入「全部完成」畫面（回顧在 T6）。遊戲中開啟螢幕常亮
-- [ ] 看到的結果：3 人可以從開房玩到最後一步
-- [ ] 單元：`chain.ts` 對 N = 3…10 驗證每條鏈經過每人一次、最後一步完畢後回到出題者；`game.ts` 驗證時間到填空白、重複送出只算一次、舊步驟的 `submit` 被忽略
-- [ ] 實機：3 支裝置玩完一局，其中一人刻意不送出。通過條件：每人每步看到的內容符合算式；不送出的人那一頁是空白；畫 90 秒倒數跑完會自動送出
-- [ ] 效能：指標是主機推進到所有玩家顯示新題目的時間，10 裝置。超過 2 秒算失敗。基準是 T0 的 A5 傳輸時間
+- [x] 依賴：T1、T2、T4
+- [x] 檔案：`chain.ts`、`chain.test.ts`、`game.ts`、`game.test.ts`、`Step.tsx`、`Setup.tsx`、`protocol.ts`、`protocol.test.ts`、`index.tsx`；刪除 `CanvasSandbox.tsx`。多動了 `Lobby.tsx`（主機的遊戲狀態與開始鈕）、`Join.tsx`（玩家收 `task`）、`Canvas.tsx`（沒有畫筆時只顯示，用來顯示上一頁）
+- [x] 這次的改變：`game.ts` 是主機的純 reducer，事件只有 `submit` 和 `tick`。和上面的資料形狀有兩處不同：送出名單不另外存，由「鏈的頁數是否超過目前步驟」推出，免得兩份狀態不同步；大廳名單已經在 `Roster`，所以 `Game` 只有 `step` 和 `done` 兩種 phase（T6 把 `done` 換成 `review`）。協定多了 `done`，`task` 多帶 `total`（總步數）。主機在大廳按「開始」進設定頁，選題庫和秒數（畫 60／90／120，猜 30／60／90，預設 90／60），題數少於人數的題庫不能選。遊戲中途重整的玩家重新拿到當下的 `task`，不在這局的人送 `hello` 會被忽略
+- [x] 看到的結果：3 人可以從開房玩到最後一步
+- [x] 單元：`chain.test.ts` 對 N = 3…10 驗證每條鏈經過每人一次、每一步每人剛好拿一條、最後一步完畢後回到出題者；`game.test.ts` 驗證時間到加 3 秒寬限後填空白、重複送出只算一次、舊步驟的 `submit` 被忽略，並對 3、4、5、10 人跑完整局比對每人每步看到的內容。`pnpm test` 9 檔 244 測試全綠
+- [ ] 實機：3 支裝置玩完一局，其中一人刻意不送出。通過條件：每人每步看到的內容符合算式；不送出的人那一頁是空白；畫 90 秒倒數跑完會自動送出。桌機結果（2026-12-24）：chrome-devtools 3 個 isolated context，房號 8944，畫 90／猜 60。第 1 步 C 不動，第 2 步剛好在 90 秒截止時開始（不是截止後 3 秒），所以那頁是 C 的手機自己送出的；拿到 C 那條鏈的 A 看到空白畫布（0 個上墨像素，顯示「空白」）。第 2、3 步每人「上一頁」的圖都和算式指定的前一位玩家畫的一致。全員送出時第 2 步 44.6 秒就推進（D3）。三台最後都到「全部完成」，沒有錯誤。手機留到驗收
+- [ ] 效能：指標是主機推進到所有玩家顯示新題目的時間，10 裝置。超過 2 秒算失敗。基準是 T0 的 A5 傳輸時間。桌機 3 個 context 時，各台換步的時間差都在 50 ms 取樣間隔內（最大 26 ms，1 局），10 裝置未量
 
 ## T6 回顧
 
