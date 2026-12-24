@@ -108,7 +108,7 @@ export default function Step({ task, submitted, onSubmit }: Props) {
         <div className="flex flex-1 flex-col items-center justify-center gap-4">
           <p className="stamp text-3xl">已送出</p>
           <p role="status" className="text-xl font-display font-black tabular-nums">
-            等其他人… {submitted} / {task.total}
+            等其他人… {submitted} / {task.players}
           </p>
         </div>
       ) : (

@@ -13,11 +13,13 @@ export type Seconds = Record<StepKind, number>
 /**
  * The host's game. Who has submitted a step is not stored: a chain whose pages reach past `step` has its page in.
  * The write phase of 自己出題 comes before step 0; `written[i]` is player i's prompt, or null while it is not in.
- * In a review, chain `chain` is on page `page`: page 0 is the prompt and page k is `pages[k - 1]`, so 0 ≤ page ≤ n.
+ * A prompt written by hand counts as its writer's turn on their own chain, so `shift` is 1 there and the chain only
+ * visits the other players: `n − shift` steps, step s of chain i held by player i + s + shift. Bank mode has shift 0.
+ * In a review, chain `chain` is on page `page`: page 0 is the prompt and page k is `pages[k - 1]`, so 0 ≤ page < `pageCount`.
  */
 export type Game =
   | { phase: 'write'; players: Player[]; seconds: Seconds; endsAt: number; written: (Drawing | null)[] }
-  | { phase: 'step'; players: Player[]; chains: Chain[]; seconds: Seconds; step: number; endsAt: number }
+  | { phase: 'step'; players: Player[]; chains: Chain[]; seconds: Seconds; step: number; shift: number; endsAt: number }
   | { phase: 'review'; players: Player[]; chains: Chain[]; chain: number; page: number }
   | { phase: 'end'; players: Player[]; chains: Chain[] }
 
@@ -32,10 +34,10 @@ export type GameEvent =
 
 /** What one player sees during a step. Step 0 shows the prompt; later steps show the page before. */
 export type Show = { kind: 'word'; word: string } | { kind: 'drawing'; drawing: Drawing }
-/** What one player does now. Writing a prompt has no step number and nothing to look at. */
+/** What one player does now. Writing a prompt has no step number and nothing to look at. `total` is the number of steps, `players` the number of people in the game. */
 export type Task =
-  | { kind: 'write'; total: number; endsAt: number }
-  | { kind: StepKind; step: number; total: number; show: Show; endsAt: number }
+  | { kind: 'write'; players: number; endsAt: number }
+  | { kind: StepKind; step: number; total: number; players: number; show: Show; endsAt: number }
 
 /** One page of a review. `by` is the maker's name, copied in so a screen can label it without a roster. */
 export type ReviewPage = { kind: 'prompt'; by: string; prompt: Prompt } | { kind: StepKind; by: string; drawing: Drawing }
@@ -54,10 +56,11 @@ export function pickWords(words: readonly string[], count: number, random = Math
   return pool.slice(0, count)
 }
 
-/** `prompts[i]` is the prompt of player i's chain. */
+/** `prompts[i]` is the prompt of player i's chain. Hand-written prompts shift the rotation by one. */
 export function startGame(players: Player[], prompts: Prompt[], seconds: Seconds, now: number): Game {
   const chains = players.map((p, i): Chain => ({ owner: p.id, prompt: prompts[i], pages: [] }))
-  return { phase: 'step', players, chains, seconds, step: 0, endsAt: now + seconds.draw * 1000 }
+  const shift = prompts.every((p) => p.kind === 'hand') ? 1 : 0
+  return { phase: 'step', players, chains, seconds, step: 0, shift, endsAt: now + seconds.draw * 1000 }
 }
 
 /** Writing takes as long as a guess step. */
@@ -73,13 +76,19 @@ type Active = Running | Writing
 /** `'write'` in the write phase, else the step. Reads a running game and a task alike. */
 export const slotOf = (x: Active | Task): Slot => ('step' in x ? x.step : 'write')
 
+/** Where the rotation stands: the shift moves every chain on by the writer's turn. */
+const turn = (g: Running) => g.step + g.shift
+
 function advance(g: Running, now: number): Game {
   const step = g.step + 1
-  if (step === g.players.length) return { phase: 'review', players: g.players, chains: g.chains, chain: 0, page: 0 }
+  if (step === g.players.length - g.shift) return { phase: 'review', players: g.players, chains: g.chains, chain: 0, page: 0 }
   return { ...g, step, endsAt: now + g.seconds[kindOf(step)] * 1000 }
 }
 
 const allIn = (g: Running) => g.chains.every((c) => c.pages.length > g.step)
+
+/** Pages in each chain of a finished game: the prompt, then one per step. */
+export const pageCount = (g: { chains: Chain[] }): number => g.chains[0].pages.length + 1
 
 /**
  * Every review position in reading order is one number: all pages of chain 0, then chain 1, …, then the end.
@@ -88,7 +97,7 @@ const allIn = (g: Running) => g.chains.every((c) => c.pages.length > g.step)
 function flip(g: Game, delta: 1 | -1): Game {
   if (g.phase === 'step' || g.phase === 'write') return g
   const n = g.players.length
-  const perChain = n + 1
+  const perChain = pageCount(g)
   const end = n * perChain
   const at = g.phase === 'end' ? end : g.chain * perChain + g.page
   const to = at + delta
@@ -122,7 +131,7 @@ export function reduce(g: Game, e: GameEvent): Game {
       const player = g.players.findIndex((p) => p.id === e.by)
       // Only the current step counts, once: a late page from the step before or a second tap changes nothing.
       if (e.step !== g.step || player === -1) return g
-      const at = chainOf(player, g.step, n)
+      const at = chainOf(player, turn(g), n)
       if (g.chains[at].pages.length > g.step) return g
       const page: Page = { by: e.by, kind: kindOf(g.step), drawing: e.drawing }
       const next = { ...g, chains: g.chains.map((c, i) => (i === at ? { ...c, pages: [...c.pages, page] } : c)) }
@@ -133,7 +142,7 @@ export function reduce(g: Game, e: GameEvent): Game {
       const blank = (c: Chain, i: number): Chain =>
         c.pages.length > g.step
           ? c
-          : { ...c, pages: [...c.pages, { by: g.players[holderOf(i, g.step, n)].id, kind: kindOf(g.step), drawing: [] }] }
+          : { ...c, pages: [...c.pages, { by: g.players[holderOf(i, turn(g), n)].id, kind: kindOf(g.step), drawing: [] }] }
       return advance({ ...g, chains: g.chains.map(blank) }, e.now)
     }
   }
@@ -143,19 +152,19 @@ export function reduce(g: Game, e: GameEvent): Game {
 export function submitted(g: Active): PlayerId[] {
   if (g.phase === 'write') return g.players.filter((_, i) => g.written[i] !== null).map((p) => p.id)
   const n = g.players.length
-  return g.chains.flatMap((c, i) => (c.pages.length > g.step ? [g.players[holderOf(i, g.step, n)].id] : []))
+  return g.chains.flatMap((c, i) => (c.pages.length > g.step ? [g.players[holderOf(i, turn(g), n)].id] : []))
 }
 
 export function taskFor(g: Active, id: PlayerId): Task | null {
   const n = g.players.length
   const player = g.players.findIndex((p) => p.id === id)
   if (player === -1) return null
-  if (g.phase === 'write') return { kind: 'write', total: n, endsAt: g.endsAt }
-  const chain = g.chains[chainOf(player, g.step, n)]
+  if (g.phase === 'write') return { kind: 'write', players: n, endsAt: g.endsAt }
+  const chain = g.chains[chainOf(player, turn(g), n)]
   const { prompt } = chain
   const first: Show = prompt.kind === 'word' ? { kind: 'word', word: prompt.word } : { kind: 'drawing', drawing: prompt.drawing }
   const show: Show = g.step === 0 ? first : { kind: 'drawing', drawing: chain.pages[g.step - 1].drawing }
-  return { step: g.step, total: n, kind: kindOf(g.step), show, endsAt: g.endsAt }
+  return { step: g.step, total: n - g.shift, players: n, kind: kindOf(g.step), show, endsAt: g.endsAt }
 }
 
 /** What the review shows at (`chain`, `page`), read straight from the chain. */

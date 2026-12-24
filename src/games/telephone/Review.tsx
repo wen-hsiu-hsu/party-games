@@ -5,8 +5,10 @@ import type { ReviewPage } from './game'
 
 type Props = {
   chain: number
-  /** Number of chains. Every chain has one more page than that. */
+  /** Number of chains. */
   total: number
+  /** Pages in every chain: the prompt, then one per step. */
+  pageCount: number
   page: number
   /** Page 0 up to `page` of the chain, oldest first. Earlier pages stay on screen above the newest. */
   pages: readonly ReviewPage[]
@@ -26,7 +28,7 @@ function Picture({ drawing, label }: { drawing: Drawing; label: string }) {
 }
 
 /** One chain, from its prompt to the page the host is on. The same view on the host and on every player. */
-export default function Review({ chain, total, page, pages, actions }: Props) {
+export default function Review({ chain, total, pageCount, page, pages, actions }: Props) {
   const newest = useRef<HTMLLIElement>(null)
   useEffect(() => {
     newest.current?.scrollIntoView({ block: 'nearest' })
@@ -39,7 +41,7 @@ export default function Review({ chain, total, page, pages, actions }: Props) {
           第 {chain + 1} / {total} 條
         </p>
         <p data-testid="review-page-no" className="text-lg font-display font-black tabular-nums">
-          {page + 1} / {total + 1} 頁
+          {page + 1} / {pageCount} 頁
         </p>
       </header>
 

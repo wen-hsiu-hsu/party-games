@@ -36,6 +36,27 @@ describe.each(range(8).map((i) => i + 3))('chain rotation, %i players', (n) => {
   })
 })
 
+describe.each(range(8).map((i) => i + 3))('chain rotation with a shift of 1, %i players', (n) => {
+  const steps = n - 1
+
+  it('starts every chain with the next player and visits each other player once, never the owner', () => {
+    for (const chain of range(n)) {
+      const holders = range(steps).map((step) => holderOf(chain, step + 1, n))
+      expect(holders[0]).toBe((chain + 1) % n)
+      expect(holders).not.toContain(chain)
+      expect(new Set([chain, ...holders]).size).toBe(n)
+    }
+  })
+
+  it('gives every player a chain of their own at every step, never their own', () => {
+    for (const step of range(steps)) {
+      const held = range(n).map((player) => chainOf(player, step + 1, n))
+      expect(new Set(held).size).toBe(n)
+      held.forEach((chain, player) => expect(chain).not.toBe(player))
+    }
+  })
+})
+
 describe('kindOf', () => {
   it('draws on even steps and guesses on odd ones', () => {
     expect(range(6).map(kindOf)).toEqual(['draw', 'guess', 'draw', 'guess', 'draw', 'guess'])

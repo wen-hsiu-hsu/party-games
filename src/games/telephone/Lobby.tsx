@@ -5,6 +5,7 @@ import { builtinBanks, loadCustomBanks } from '@/games/banks'
 import { useWakeLock } from '@/lib/useWakeLock'
 import {
   DEFAULT_SECONDS,
+  pageCount,
   pickWords,
   reduce,
   reviewPage,
@@ -84,7 +85,7 @@ export default function Lobby({ self, online, onClose }: Props) {
     const sendReview = (g: Extract<Game, { phase: 'review' }>, from: number, to?: string) => {
       for (let page = from; page <= g.page; page++) {
         const content = reviewPage(g, g.chain, page)
-        net.send({ type: 'review', term: 0, chain: g.chain, page, total: g.players.length, content }, to)
+        net.send({ type: 'review', term: 0, chain: g.chain, page, total: g.players.length, pageCount: pageCount(g), content }, to)
       }
     }
     const apply = (e: HostEvent) => {
@@ -185,6 +186,7 @@ export default function Lobby({ self, online, onClose }: Props) {
       <Review
         chain={game.chain}
         total={game.players.length}
+        pageCount={pageCount(game)}
         page={game.page}
         pages={pages}
         actions={

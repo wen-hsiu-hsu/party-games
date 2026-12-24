@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Drawing } from './drawing'
 import {
   GRACE_MS,
+  pageCount,
   pickWords,
   reduce,
   reviewPage,
@@ -43,12 +44,15 @@ function reviewing(g: Game) {
   return g
 }
 
-/** A game whose every step has been submitted, so it is on chain 0, page 0 of its review. */
-function played(n: number): Game {
-  let g = startGame(players(n), prompts(n), seconds, T0)
-  for (let step = 0; step < n; step++) g = submitAll(g, T0 + step)
-  return reviewing(g)
+/** Submits every step of a running game, so it ends on chain 0, page 0 of its review. */
+function playOut(g: Game): Game {
+  for (let step = 0; g.phase === 'step'; step++) g = submitAll(g, T0 + step)
+  reviewing(g)
+  return g
 }
+
+/** A bank-mode game played to the end. */
+const played = (n: number) => playOut(startGame(players(n), prompts(n), seconds, T0))
 
 function submitAll(g: Game, now: number): Game {
   const r = running(g)
@@ -61,7 +65,8 @@ describe('startGame', () => {
     expect(g.step).toBe(0)
     expect(g.endsAt).toBe(T0 + 90_000)
     expect(g.chains.map((c) => [c.owner, c.prompt])).toEqual([0, 1, 2].map((i) => [id(i), { kind: 'word', word: `w${i}` }]))
-    expect(taskFor(g, id(1))).toEqual({ kind: 'draw', step: 0, total: 3, show: { kind: 'word', word: 'w1' }, endsAt: T0 + 90_000 })
+    expect(g.shift).toBe(0)
+    expect(taskFor(g, id(1))).toEqual({ kind: 'draw', step: 0, total: 3, players: 3, show: { kind: 'word', word: 'w1' }, endsAt: T0 + 90_000 })
   })
 })
 
@@ -256,7 +261,7 @@ describe('write phase', () => {
 
   it('asks every player to write, with the time left and how many are playing', () => {
     const g = writing(startWrite(players(4), seconds, T0))
-    for (let p = 0; p < 4; p++) expect(taskFor(g, id(p))).toEqual({ kind: 'write', total: 4, endsAt: T0 + 60_000 })
+    for (let p = 0; p < 4; p++) expect(taskFor(g, id(p))).toEqual({ kind: 'write', players: 4, endsAt: T0 + 60_000 })
     expect(taskFor(g, id(9))).toBeNull()
   })
 
@@ -327,28 +332,27 @@ describe('write phase', () => {
     let g = startWrite(players(3), seconds, T0)
     for (const i of [0, 1]) g = reduce(g, { type: 'submit', by: id(i), step: 'write', drawing: written(i), now: T0 })
     g = reduce(g, { type: 'tick', now: writing(g).endsAt + GRACE_MS })
-    // The silent player holds their own chain at step 0 and is shown a blank picture.
-    expect(stepTask(g, 2).show).toEqual({ kind: 'drawing', drawing: [] })
-    for (let step = 0; step < 3; step++) g = submitAll(g, T0 + step)
-    const done = reviewing(g)
+    // The silent player's chain goes to the next player, who is shown a blank picture.
+    expect(stepTask(g, 0).show).toEqual({ kind: 'drawing', drawing: [] })
+    const done = reviewing(playOut(g))
     expect(reviewPage(done, 2, 0)).toEqual({ kind: 'prompt', by: 'p2', prompt: hand([]) })
     expect(reviewPage(done, 0, 0)).toEqual({ kind: 'prompt', by: 'p0', prompt: hand(written(0)) })
-    expect(done.chains[2].pages).toHaveLength(3)
+    expect(done.chains[2].pages).toHaveLength(2)
   })
 
   it('has a blank prompt for everyone when nobody writes, and still plays', () => {
     let g = startWrite(players(3), seconds, T0)
     g = reduce(g, { type: 'tick', now: writing(g).endsAt + GRACE_MS })
     expect(running(g).chains.map((c) => c.prompt)).toEqual([hand([]), hand([]), hand([])])
-    for (let step = 0; step < 3; step++) g = submitAll(g, T0 + step)
-    expect(g.phase).toBe('review')
+    expect(playOut(g).phase).toBe('review')
   })
 
-  it.each([3, 5])('leaves into the game bank mode would start with the same prompts, %i players', (n) => {
+  it.each([3, 5])('leaves into the game startGame makes of the same hand prompts, with the shift, %i players', (n) => {
     const drawings = Array.from({ length: n }, (_, i) => written(i))
-    const bank = startGame(players(n), drawings.map(hand), seconds, T0 + 7)
-    expect(writeAll(startWrite(players(n), seconds, T0), T0 + 7)).toEqual(bank)
-    // By the clock: nobody wrote, then compared with bank mode started on blank prompts at the same moment.
+    const started = startGame(players(n), drawings.map(hand), seconds, T0 + 7)
+    expect(running(started).shift).toBe(1)
+    expect(writeAll(startWrite(players(n), seconds, T0), T0 + 7)).toEqual(started)
+    // By the clock: nobody wrote, then compared with startGame on blank prompts at the same moment.
     const quiet = startWrite(players(n), seconds, T0)
     const at = writing(quiet).endsAt + GRACE_MS
     expect(reduce(quiet, { type: 'tick', now: at })).toEqual(startGame(players(n), drawings.map(() => hand([])), seconds, at))
@@ -356,33 +360,119 @@ describe('write phase', () => {
 })
 
 describe.each([3, 5])('a whole self-prompt game with %i players', (n) => {
-  it('shows each player what they wrote, then what the previous holder made, and ends after n steps', () => {
+  it('shows each player what the previous player wrote, then what the previous holder made, and ends after n - 1 steps', () => {
     let g = startWrite(players(n), seconds, T0)
     for (let p = 0; p < n; p++) {
-      expect(taskFor(writing(g), id(p))).toEqual({ kind: 'write', total: n, endsAt: T0 + 60_000 })
+      expect(taskFor(writing(g), id(p))).toEqual({ kind: 'write', players: n, endsAt: T0 + 60_000 })
       g = reduce(g, { type: 'submit', by: id(p), step: 'write', drawing: written(p), now: T0 + p })
       if (p < n - 1) expect(submitted(writing(g))).toHaveLength(p + 1)
     }
-    for (let step = 0; step < n; step++) {
+    for (let step = 0; step < n - 1; step++) {
       const r = running(g)
       expect(r.step).toBe(step)
       for (let p = 0; p < n; p++) {
         const task = stepTask(r, p)
         expect(task.kind).toBe(step % 2 === 0 ? 'draw' : 'guess')
-        // Player p holds chain (p − step) mod n. Step 0 shows what that chain's owner wrote; later steps what player p − 1 made.
-        const chain = (((p - step) % n) + n) % n
+        expect(task).toMatchObject({ step, total: n - 1, players: n })
+        // Player p holds chain (p − step − 1) mod n. Step 0 shows what that chain's owner wrote; later steps what player p − 1 made.
+        const chain = (((p - step - 1) % n) + n) % n
         expect(task.show).toEqual({
           kind: 'drawing',
           drawing: step === 0 ? written(chain) : mark((p - 1 + n) % n, step - 1),
         })
+        expect(chain).not.toBe(p)
       }
       g = submitAll(g, T0 + step)
     }
     const done = reviewing(g)
     for (let c = 0; c < n; c++) {
       expect(reviewPage(done, c, 0)).toEqual({ kind: 'prompt', by: `p${c}`, prompt: hand(written(c)) })
-      expect(done.chains[c].pages.map((page) => page.by)).toEqual(Array.from({ length: n }, (_, s) => id((c + s) % n)))
+      // Step s of chain c is made by player c + s + 1, so the writer is the one player the chain does not visit again.
+      expect(done.chains[c].pages.map((page) => page.by)).toEqual(Array.from({ length: n - 1 }, (_, s) => id((c + s + 1) % n)))
+      expect(pageCount(done)).toBe(n)
     }
+    expect(reduce(g, { type: 'tick', now: T0 * 2 })).toBe(g)
+    expect(reduce(g, { type: 'submit', by: id(0), step: n - 1, drawing: [], now: T0 })).toBe(g)
+  })
+
+  it('goes on to the review when the clock runs out of the last step', () => {
+    let g: Game = writeAll(startWrite(players(n), seconds, T0), T0)
+    for (let step = 0; step < n - 1; step++) g = reduce(g, { type: 'tick', now: running(g).endsAt + GRACE_MS })
+    expect(g).toMatchObject({ phase: 'review', chain: 0, page: 0 })
+  })
+})
+
+describe.each(Array.from({ length: 8 }, (_, i) => i + 3))('a self-prompt game with %i players', (n) => {
+  it('passes every chain through every player once, the writer first, and never hands anyone their own chain', () => {
+    const done = reviewing(playOut(writeAll(startWrite(players(n), seconds, T0), T0)))
+    for (const [c, chain] of done.chains.entries()) {
+      const holders = chain.pages.map((page) => page.by)
+      expect(holders).toHaveLength(n - 1)
+      expect(holders).not.toContain(id(c))
+      expect(new Set([id(c), ...holders]).size).toBe(n)
+      expect(holders[0]).toBe(id((c + 1) % n))
+    }
+  })
+
+  it('has every player hold a different chain at every step, never their own, and the next player has step 0 of chain i', () => {
+    let g = writeAll(startWrite(players(n), seconds, T0), T0)
+    for (let step = 0; step < n - 1; step++) {
+      const chainOfPlayer = players(n).map((p, i) => {
+        // Hand in as this player alone; the chain that gained a page is the one they hold.
+        const before = running(g)
+        const after = running(reduce(before, { type: 'submit', by: p.id, step, drawing: mark(i, step), now: T0 }))
+        return after.chains.findIndex((c, k) => c.pages.length > before.chains[k].pages.length)
+      })
+      expect(new Set(chainOfPlayer).size).toBe(n)
+      chainOfPlayer.forEach((chain, player) => expect(chain).not.toBe(player))
+      if (step === 0) chainOfPlayer.forEach((chain, player) => expect(player).toBe((chain + 1) % n))
+      g = submitAll(g, T0 + step)
+    }
+  })
+
+  it('flips through n pages per chain, forwards then backwards', () => {
+    let g: Game = playOut(writeAll(startWrite(players(n), seconds, T0), T0))
+    const at = (x: Game) => (x.phase === 'review' ? [x.chain, x.page] : x.phase)
+    const forward: unknown[] = []
+    while (g.phase === 'review') {
+      forward.push(at(g))
+      g = reduce(g, { type: 'next' })
+    }
+    expect(g.phase).toBe('end')
+    expect(forward).toEqual(Array.from({ length: n * n }, (_, i) => [Math.floor(i / n), i % n]))
+    const backward: unknown[] = []
+    for (let i = 0; i < forward.length; i++) {
+      g = reduce(g, { type: 'prev' })
+      backward.push(at(g))
+    }
+    expect(backward).toEqual([...forward].reverse())
+  })
+})
+
+describe('review of a self-prompt game with 3 players', () => {
+  const at = (g: Game) => (g.phase === 'review' ? [g.chain, g.page] : g.phase)
+  const done = () => playOut(writeAll(startWrite(players(3), seconds, T0), T0))
+
+  it('has 3 pages per chain, the prompt and two steps', () => {
+    expect(pageCount(reviewing(done()))).toBe(3)
+  })
+
+  it('crosses to the next chain after page 2, and back to page 2 of the chain before', () => {
+    let g: Game = done()
+    const seen = [at(g)]
+    for (let i = 0; i < 4; i++) seen.push(at((g = reduce(g, { type: 'next' }))))
+    expect(seen).toEqual([[0, 0], [0, 1], [0, 2], [1, 0], [1, 1]])
+    for (let i = 0; i < 2; i++) g = reduce(g, { type: 'prev' })
+    expect(at(g)).toEqual([0, 2])
+  })
+
+  it('ends after page 2 of the last chain, and comes back to it', () => {
+    let g: Game = done()
+    for (let i = 0; i < 3 * 3 - 1; i++) g = reduce(g, { type: 'next' })
+    expect(at(g)).toEqual([2, 2])
+    g = reduce(g, { type: 'next' })
+    expect(g.phase).toBe('end')
+    expect(at(reduce(g, { type: 'prev' }))).toEqual([2, 2])
   })
 })
 

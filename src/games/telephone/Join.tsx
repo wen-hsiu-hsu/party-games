@@ -54,8 +54,8 @@ export default function Join({ self, code, online, onLeave }: Props) {
         const endsAt = Date.now() + msg.remainingMs
         const task: Task =
           msg.kind === 'write'
-            ? { kind: 'write', total: msg.total, endsAt }
-            : { kind: msg.kind, step: msg.step, total: msg.total, show: msg.show, endsAt }
+            ? { kind: 'write', players: msg.players, endsAt }
+            : { kind: msg.kind, step: msg.step, total: msg.total, players: msg.players, show: msg.show, endsAt }
         setPlays((prev) => new Map(prev).set(from, { kind: 'step', task, submitted: 0 }))
       } else if (msg.type === 'progress') {
         setPlays((prev) => {
@@ -108,8 +108,8 @@ export default function Join({ self, code, online, onLeave }: Props) {
     )
   }
   if (play?.kind === 'review') {
-    const { chain, total, page, pages } = play.view
-    return <Review chain={chain} total={total} page={page} pages={[...pages.values()]} />
+    const { chain, total, pageCount, page, pages } = play.view
+    return <Review chain={chain} total={total} pageCount={pageCount} page={page} pages={[...pages.values()]} />
   }
   if (play?.kind === 'end') {
     return (
