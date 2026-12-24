@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { useWakeLock } from '@/lib/useWakeLock'
+import { clearDraft } from './draft'
+import { probeHost } from './foreground'
 import { slotOf, type Task } from './game'
 import { joinNet, type Net } from './net'
+import Offline from './Offline'
 import type { Player } from './player'
 import { pickHost } from './protocol'
 import Review from './Review'
@@ -32,10 +35,14 @@ export default function Join({ self, code, online, onLeave }: Props) {
   // Peers that announced themselves as host, by peer id. The host to follow is derived, not stored.
   const [hosts, setHosts] = useState<ReadonlyMap<string, number>>(new Map())
   // What each peer last told us about the lobby. Only the followed host's entry is shown.
-  const [lobbies, setLobbies] = useState<ReadonlyMap<string, readonly Player[] | 'full'>>(new Map())
+  // 'full' and 'started' are the host turning us away; once turned away, the roster broadcasts that do not list us must not undo it.
+  const [lobbies, setLobbies] = useState<ReadonlyMap<string, readonly Player[] | 'full' | 'started'>>(new Map())
   const [slow, setSlow] = useState(false)
   const [plays, setPlays] = useState<ReadonlyMap<string, Play>>(new Map())
   const netRef = useRef<Net | null>(null)
+  // Cancels the reload of a `ping` that waits for its `pong`. Set by the visibility listener, cleared by the host's answer.
+  const pending = useRef<(() => void) | null>(null)
+  const hostRef = useRef<string | null>(null)
 
   useEffect(() => {
     if (!online) return
@@ -46,16 +53,18 @@ export default function Join({ self, code, online, onLeave }: Props) {
         setHosts((prev) => new Map(prev).set(from, msg.openedAt))
         net.send({ type: 'hello', playerId: self.id, name: self.name }, from)
       } else if (msg.type === 'roster') {
-        // Once turned away, stay turned away: the roster broadcast after someone else joins does not include us.
-        setLobbies((prev) => (prev.get(from) === 'full' ? prev : new Map(prev).set(from, msg.players)))
-      } else if (msg.type === 'full') {
-        setLobbies((prev) => new Map(prev).set(from, 'full'))
+        setLobbies((prev) => (typeof prev.get(from) === 'string' ? prev : new Map(prev).set(from, msg.players)))
+      } else if (msg.type === 'full' || msg.type === 'started') {
+        setLobbies((prev) => new Map(prev).set(from, msg.type))
+      } else if (msg.type === 'pong') {
+        pending.current?.()
+        pending.current = null
       } else if (msg.type === 'task') {
         const endsAt = Date.now() + msg.remainingMs
         const task: Task =
           msg.kind === 'write'
-            ? { kind: 'write', players: msg.players, endsAt }
-            : { kind: msg.kind, step: msg.step, total: msg.total, players: msg.players, show: msg.show, endsAt }
+            ? { kind: 'write', players: msg.players, sent: msg.sent, endsAt }
+            : { kind: msg.kind, step: msg.step, total: msg.total, players: msg.players, show: msg.show, sent: msg.sent, endsAt }
         setPlays((prev) => new Map(prev).set(from, { kind: 'step', task, submitted: 0 }))
       } else if (msg.type === 'progress') {
         setPlays((prev) => {
@@ -64,13 +73,16 @@ export default function Join({ self, code, online, onLeave }: Props) {
           return new Map(prev).set(from, { ...play, submitted: msg.submitted.length })
         })
       } else if (msg.type === 'review') {
+        clearDraft(code)
         setPlays((prev) => {
           const play = prev.get(from)
           return new Map(prev).set(from, { kind: 'review', view: foldReview(play?.kind === 'review' ? play.view : null, msg) })
         })
       } else if (msg.type === 'end') {
+        clearDraft(code)
         setPlays((prev) => new Map(prev).set(from, { kind: 'end' }))
       } else if (msg.type === 'lobby') {
+        clearDraft(code)
         setPlays((prev) => without(prev, from))
       }
     })
@@ -95,7 +107,37 @@ export default function Join({ self, code, online, onLeave }: Props) {
   const host = pickHost(hosts)
   const lobby = host === null ? undefined : lobbies.get(host)
   const play = host === null ? undefined : plays.get(host)
+  // Everyone in the game as the host last listed them, with who is offline.
+  const roster = typeof lobby === 'object' ? lobby : []
   useWakeLock(play !== undefined)
+
+  // Coming back to the foreground, ask the host whether we are still connected. A phone that was locked has usually lost
+  // its connection (T0), so no answer within PONG_MS means reload: the new page rejoins with the same PlayerId and the host
+  // sends the step it is on. 假設，待真機驗證（A6）: see PONG_MS.
+  useEffect(() => {
+    hostRef.current = host
+  })
+  useEffect(() => {
+    if (!online) return
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return
+      pending.current?.()
+      pending.current = probeHost({
+        ping: () => hostRef.current !== null && netRef.current?.send({ type: 'ping' }, hostRef.current),
+        after: (fn, ms) => {
+          const timer = setTimeout(fn, ms)
+          return () => clearTimeout(timer)
+        },
+        reload: () => location.reload(),
+      })
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible)
+      pending.current?.()
+      pending.current = null
+    }
+  }, [online])
 
   if (host !== null && play?.kind === 'step') {
     return (
@@ -103,13 +145,15 @@ export default function Join({ self, code, online, onLeave }: Props) {
         key={slotOf(play.task)}
         task={play.task}
         submitted={play.submitted}
+        players={roster}
+        room={code}
         onSubmit={(drawing) => netRef.current?.send({ type: 'submit', step: slotOf(play.task), drawing }, host)}
       />
     )
   }
   if (play?.kind === 'review') {
     const { chain, total, pageCount, page, pages } = play.view
-    return <Review chain={chain} total={total} pageCount={pageCount} page={page} pages={[...pages.values()]} />
+    return <Review chain={chain} total={total} pageCount={pageCount} page={page} pages={[...pages.values()]} players={roster} />
   }
   if (play?.kind === 'end') {
     return (
@@ -117,6 +161,7 @@ export default function Join({ self, code, online, onLeave }: Props) {
         <div className="flex flex-1 flex-col items-center justify-center gap-4">
           <p role="status" className="stamp text-5xl">回顧完了</p>
           <p className="text-lg text-muted-foreground">等主機再玩一局或關房</p>
+          <Offline players={roster} />
         </div>
         <Button variant="outline" size="lg" className="w-full" onClick={onLeave}>
           離開
@@ -138,9 +183,9 @@ export default function Join({ self, code, online, onLeave }: Props) {
           <p role="status" className="stamp text-lg text-destructive">
             需要網路連線
           </p>
-        ) : lobby === 'full' ? (
+        ) : lobby === 'full' || lobby === 'started' ? (
           <p role="status" className="stamp text-2xl text-destructive">
-            房間已滿
+            {lobby === 'full' ? '房間已滿' : '遊戲進行中，無法加入'}
           </p>
         ) : host !== null ? (
           <>

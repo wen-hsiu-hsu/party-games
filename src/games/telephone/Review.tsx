@@ -2,6 +2,8 @@ import { useEffect, useRef, type ReactNode } from 'react'
 import Canvas from './Canvas'
 import type { Drawing } from './drawing'
 import type { ReviewPage } from './game'
+import Offline from './Offline'
+import type { Player } from './player'
 
 type Props = {
   chain: number
@@ -12,6 +14,8 @@ type Props = {
   page: number
   /** Page 0 up to `page` of the chain, oldest first. Earlier pages stay on screen above the newest. */
   pages: readonly ReviewPage[]
+  /** Everyone in the game, to say who is offline. */
+  players: readonly Player[]
   /** The host's buttons. Players leave it out. */
   actions?: ReactNode
 }
@@ -28,7 +32,7 @@ function Picture({ drawing, label }: { drawing: Drawing; label: string }) {
 }
 
 /** One chain, from its prompt to the page the host is on. The same view on the host and on every player. */
-export default function Review({ chain, total, pageCount, page, pages, actions }: Props) {
+export default function Review({ chain, total, pageCount, page, pages, players, actions }: Props) {
   const newest = useRef<HTMLLIElement>(null)
   useEffect(() => {
     newest.current?.scrollIntoView({ block: 'nearest' })
@@ -44,6 +48,7 @@ export default function Review({ chain, total, pageCount, page, pages, actions }
           {page + 1} / {pageCount} 頁
         </p>
       </header>
+      <Offline players={players} />
 
       <ol aria-label="這條傳話" className="flex flex-1 flex-col gap-6">
         {pages.map((p, i) => (

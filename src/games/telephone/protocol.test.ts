@@ -3,7 +3,7 @@ import { MAX_NAME, MAX_PLAYERS, type Player, type PlayerId } from './player'
 import { olderHost, parseMsg, pickHost } from './protocol'
 
 const pid = (n: number) => n.toString(16).padStart(16, '0') as PlayerId
-const wire = (n: number, name = `p${n}`) => ({ id: pid(n), name })
+const wire = (n: number, name = `p${n}`, online = true) => ({ id: pid(n), name, online })
 const crowd = (n: number) => Array.from({ length: n }, (_, i) => wire(i))
 
 describe('parseMsg', () => {
@@ -115,8 +115,8 @@ describe('roster', () => {
   })
 
   it('cleans every name and drops fields it does not know', () => {
-    const msg = parseMsg({ type: 'roster', term: 0, players: [{ ...wire(1, '  a  '), online: true }] })
-    expect(msg).toEqual({ type: 'roster', term: 0, players: [{ id: pid(1), name: 'a' }] })
+    const msg = parseMsg({ type: 'roster', term: 0, players: [{ ...wire(1, '  a  '), extra: 1 }] })
+    expect(msg).toEqual({ type: 'roster', term: 0, players: [{ id: pid(1), name: 'a', online: true }] })
   })
 
   it('cuts an over-long name', () => {
@@ -135,6 +135,8 @@ describe('roster', () => {
     ['one blank name among good players', { type: 'roster', term: 0, players: [wire(1), wire(2, ' ')] }],
     ['a null entry', { type: 'roster', term: 0, players: [wire(1), null] }],
     ['a string entry', { type: 'roster', term: 0, players: ['bob'] }],
+    ['a player without the online flag', { type: 'roster', term: 0, players: [wire(1), { id: pid(2), name: 'b' }] }],
+    ['a player with a string online flag', { type: 'roster', term: 0, players: [{ ...wire(1), online: 'no' }] }],
   ])('returns null for %s', (_name, raw) => {
     expect(parseMsg(raw)).toBeNull()
   })
@@ -149,6 +151,50 @@ describe('full', () => {
     ['a missing term', { type: 'full' }],
     ['a fractional term', { type: 'full', term: 0.5 }],
     ['a string term', { type: 'full', term: '0' }],
+  ])('returns null for %s', (_name, raw) => {
+    expect(parseMsg(raw)).toBeNull()
+  })
+})
+
+describe('seats mid-game', () => {
+  it('keeps the online flag of every player, offline ones included, in order', () => {
+    const players = [wire(0), wire(1, 'p1', false), wire(2)]
+    expect(parseMsg({ type: 'roster', term: 0, players })).toEqual({ type: 'roster', term: 0, players })
+  })
+
+  it('says a hello is from someone online, whatever else the sender claims', () => {
+    expect(parseMsg({ type: 'hello', playerId: pid(1), name: 'a', online: false })).toEqual({ type: 'hello', playerId: pid(1), name: 'a' })
+  })
+})
+
+describe('started', () => {
+  it('accepts a term', () => {
+    expect(parseMsg({ type: 'started', term: 0 })).toEqual({ type: 'started', term: 0 })
+  })
+
+  it.each([
+    ['a missing term', { type: 'started' }],
+    ['a negative term', { type: 'started', term: -1 }],
+    ['a string term', { type: 'started', term: '0' }],
+  ])('returns null for %s', (_name, raw) => {
+    expect(parseMsg(raw)).toBeNull()
+  })
+})
+
+describe('ping and pong', () => {
+  it('accepts a ping, which says nothing but that the phone is back', () => {
+    expect(parseMsg({ type: 'ping' })).toEqual({ type: 'ping' })
+    expect(parseMsg({ type: 'ping', extra: 1 })).toEqual({ type: 'ping' })
+  })
+
+  it('accepts a pong with a term', () => {
+    expect(parseMsg({ type: 'pong', term: 3 })).toEqual({ type: 'pong', term: 3 })
+  })
+
+  it.each([
+    ['a pong without a term', { type: 'pong' }],
+    ['a pong with a negative term', { type: 'pong', term: -1 }],
+    ['a pong with a string term', { type: 'pong', term: '0' }],
   ])('returns null for %s', (_name, raw) => {
     expect(parseMsg(raw)).toBeNull()
   })
@@ -194,7 +240,7 @@ describe('game messages', () => {
   })
 
   it('accepts a task that shows a word or a drawing', () => {
-    const base = { type: 'task', term: 0, step: 1, total: 3, players: 3, kind: 'guess', remainingMs: 59_000 }
+    const base = { type: 'task', term: 0, step: 1, total: 3, players: 3, kind: 'guess', sent: false, remainingMs: 59_000 }
     expect(parseMsg({ ...base, show: { kind: 'drawing', drawing: [stroke] } })).toEqual({
       ...base,
       show: { kind: 'drawing', drawing: [stroke] },
@@ -225,22 +271,22 @@ describe('game messages', () => {
   })
 
   it('accepts a write task, which has no step and nothing to show', () => {
-    const write = { type: 'task', term: 0, kind: 'write', players: 3, remainingMs: 60_000 }
+    const write = { type: 'task', term: 0, kind: 'write', players: 3, sent: false, remainingMs: 60_000 }
     expect(parseMsg(write)).toEqual(write)
   })
 
   it('drops a step, a total and a show from a write task', () => {
-    const write = { type: 'task', term: 0, kind: 'write', players: 3, remainingMs: 60_000 }
+    const write = { type: 'task', term: 0, kind: 'write', players: 3, sent: false, remainingMs: 60_000 }
     expect(parseMsg({ ...write, step: 0, total: 2, show: { kind: 'word', word: 'a' } })).toEqual(write)
   })
 
   it('accepts a task of a game with one step fewer than players, as hand-written prompts make', () => {
-    const last = { type: 'task', term: 0, step: 1, total: 2, players: 3, kind: 'guess', remainingMs: 1, show: { kind: 'drawing', drawing: [] } }
+    const last = { type: 'task', term: 0, step: 1, total: 2, players: 3, kind: 'guess', sent: true, remainingMs: 1, show: { kind: 'drawing', drawing: [] } }
     expect(parseMsg(last)).toEqual(last)
   })
 
-  const task = { type: 'task', term: 0, step: 0, total: 3, players: 3, kind: 'draw', remainingMs: 1, show: { kind: 'word', word: 'a' } }
-  const writeTask = { type: 'task', term: 0, kind: 'write', players: 3, remainingMs: 60_000 }
+  const task = { type: 'task', term: 0, step: 0, total: 3, players: 3, kind: 'draw', sent: false, remainingMs: 1, show: { kind: 'word', word: 'a' } }
+  const writeTask = { type: 'task', term: 0, kind: 'write', players: 3, sent: false, remainingMs: 60_000 }
   it.each([
     ['a submit without a drawing', { type: 'submit', step: 0 }],
     ['a submit with a bad stroke', { type: 'submit', step: 0, drawing: [{ ...stroke, color: 99 }] }],
@@ -274,6 +320,9 @@ describe('game messages', () => {
     ['a write task with a fractional term', { ...writeTask, term: 0.5 }],
     ['a step task without a step', { ...task, step: undefined }],
     ['a step task without a show', { ...task, show: undefined }],
+    ['a step task without the sent flag', { ...task, sent: undefined }],
+    ['a step task with a string sent flag', { ...task, sent: 'true' }],
+    ['a write task without the sent flag', { ...writeTask, sent: undefined }],
   ])('returns null for %s', (_name, raw) => {
     expect(parseMsg(raw)).toBeNull()
   })

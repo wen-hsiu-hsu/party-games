@@ -9,11 +9,23 @@ export type HostMsg = { type: 'host'; term: number; openedAt: number }
 /** Player to host, in answer to `host`. A player who reloads says hello again from the new connection. */
 export type HelloMsg = { type: 'hello'; playerId: PlayerId; name: string }
 
-/** Host to everyone: the lobby, host first. */
+/** Host to everyone: the lobby, host first. Once a game has started, every seat of it with who is online. */
 export type RosterMsg = { type: 'roster'; term: number; players: Player[] }
 
 /** Host to one peer whose `hello` found no free seat. */
 export type FullMsg = { type: 'full'; term: number }
+
+/** Host to one peer whose `hello` came from nobody in the game that already started. */
+export type StartedMsg = { type: 'started'; term: number }
+
+/**
+ * Player to host when a phone comes back to the foreground: are we still connected? The host answers `pong` at once.
+ * No `pong` within `PONG_MS` (foreground.ts) and the phone reloads.
+ */
+export type PingMsg = { type: 'ping' }
+
+/** Host to one player, in answer to `ping`. */
+export type PongMsg = { type: 'pong'; term: number }
 
 /** Player to host: the page for `step`, or the prompt for the write phase. Sent once, by the player's tap or by its own deadline. */
 export type SubmitMsg = { type: 'submit'; step: Slot; drawing: Drawing }
@@ -22,10 +34,11 @@ export type SubmitMsg = { type: 'submit'; step: Slot; drawing: Drawing }
  * Host to one player: what to do now. The deadline travels as time left, because phone clocks disagree.
  * Writing a prompt (`kind: 'write'`) has no step and nothing to show. `total` is the number of steps and `players`
  * the number of people in the game; they differ by one when the prompts were written by hand.
+ * `sent` is true when the host already has the page: a phone that reloaded shows 已送出 and not a fresh canvas.
  */
 export type TaskMsg =
-  | { type: 'task'; term: number; kind: 'write'; players: number; remainingMs: number }
-  | { type: 'task'; term: number; kind: StepKind; step: number; total: number; players: number; show: Show; remainingMs: number }
+  | { type: 'task'; term: number; kind: 'write'; players: number; sent: boolean; remainingMs: number }
+  | { type: 'task'; term: number; kind: StepKind; step: number; total: number; players: number; show: Show; sent: boolean; remainingMs: number }
 
 /** Host to everyone: who has handed in the page for `step`, or the prompt in the write phase. */
 export type ProgressMsg = { type: 'progress'; term: number; step: Slot; submitted: PlayerId[] }
@@ -56,6 +69,9 @@ export type Msg =
   | HelloMsg
   | RosterMsg
   | FullMsg
+  | StartedMsg
+  | PingMsg
+  | PongMsg
   | SubmitMsg
   | TaskMsg
   | ProgressMsg
@@ -67,13 +83,13 @@ export type PeerEvent = { kind: 'join' | 'leave'; peer: string; user: string }
 
 const isCount = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
 
-/** A player needs a valid id and a name that survives cleaning. The cleaned name is what gets kept. */
+/** A player needs a valid id, a name that survives cleaning (the cleaned name is what gets kept) and an online flag. */
 function parsePlayer(raw: unknown): Player | null {
   if (typeof raw !== 'object' || raw === null) return null
-  const { id, name } = raw as Record<string, unknown>
+  const { id, name, online } = raw as Record<string, unknown>
   const playerId = parsePlayerId(id)
   const clean = typeof name === 'string' ? cleanName(name) : null
-  return playerId && clean ? { id: playerId, name: clean } : null
+  return playerId && clean && typeof online === 'boolean' ? { id: playerId, name: clean, online } : null
 }
 
 function parseShow(raw: unknown): Show | null {
@@ -120,7 +136,7 @@ export function parseMsg(raw: unknown): Msg | null {
     case 'host':
       return isCount(m.term) && isCount(m.openedAt) ? { type: 'host', term: m.term, openedAt: m.openedAt } : null
     case 'hello': {
-      const p = parsePlayer({ id: m.playerId, name: m.name })
+      const p = parsePlayer({ id: m.playerId, name: m.name, online: true })
       return p ? { type: 'hello', playerId: p.id, name: p.name } : null
     }
     case 'roster': {
@@ -131,18 +147,26 @@ export function parseMsg(raw: unknown): Msg | null {
     }
     case 'full':
       return isCount(m.term) ? { type: 'full', term: m.term } : null
+    case 'started':
+      return isCount(m.term) ? { type: 'started', term: m.term } : null
+    case 'ping':
+      return { type: 'ping' }
+    case 'pong':
+      return isCount(m.term) ? { type: 'pong', term: m.term } : null
     case 'submit': {
       const step = parseSlot(m.step)
       const drawing = parseDrawing(m.drawing)
       return step !== null && drawing ? { type: 'submit', step, drawing } : null
     }
     case 'task': {
-      if (!isCount(m.term) || !isCount(m.players) || m.players < 1 || !isCount(m.remainingMs)) return null
-      if (m.kind === 'write') return { type: 'task', term: m.term, kind: 'write', players: m.players, remainingMs: m.remainingMs }
+      if (!isCount(m.term) || !isCount(m.players) || m.players < 1 || !isCount(m.remainingMs) || typeof m.sent !== 'boolean') return null
+      if (m.kind === 'write') {
+        return { type: 'task', term: m.term, kind: 'write', players: m.players, sent: m.sent, remainingMs: m.remainingMs }
+      }
       const show = parseShow(m.show)
       if (!show || !isCount(m.total) || m.total > m.players || (m.kind !== 'draw' && m.kind !== 'guess')) return null
       if (!isCount(m.step) || m.step >= m.total) return null
-      return { type: 'task', term: m.term, kind: m.kind, step: m.step, total: m.total, players: m.players, show, remainingMs: m.remainingMs }
+      return { type: 'task', term: m.term, kind: m.kind, step: m.step, total: m.total, players: m.players, show, sent: m.sent, remainingMs: m.remainingMs }
     }
     case 'progress': {
       const step = parseSlot(m.step)
