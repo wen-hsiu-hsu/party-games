@@ -1,5 +1,6 @@
+import { kindOf } from './chain'
 import { parseDrawing, type Drawing } from './drawing'
-import type { Show } from './game'
+import type { ReviewPage, Show } from './game'
 import { cleanName, MAX_PLAYERS, parsePlayerId, type Player, type PlayerId } from './player'
 
 /** The host announces itself to every peer that joins its room. `term` is 0 until a host handover exists. */
@@ -23,11 +24,30 @@ export type TaskMsg = { type: 'task'; term: number; step: number; total: number;
 /** Host to everyone: who has handed in the page for `step`. */
 export type ProgressMsg = { type: 'progress'; term: number; step: number; submitted: PlayerId[] }
 
-/** Host to everyone: the last step is over. */
-export type DoneMsg = { type: 'done'; term: number }
+/**
+ * Host to everyone: the review is on page `page` of chain `chain`, with the content of that one page.
+ * `total` is the number of chains, and every chain has `total + 1` pages (the prompt, then one per step).
+ */
+export type ReviewMsg = { type: 'review'; term: number; chain: number; page: number; total: number; content: ReviewPage }
+
+/** Host to everyone: the last page of the last chain has been turned. */
+export type EndMsg = { type: 'end'; term: number }
+
+/** Host to everyone: the host started over. Players show the lobby roster again. */
+export type LobbyMsg = { type: 'lobby'; term: number }
 
 /** Every message on the wire. The union grows as the game gets more steps. */
-export type Msg = HostMsg | HelloMsg | RosterMsg | FullMsg | SubmitMsg | TaskMsg | ProgressMsg | DoneMsg
+export type Msg =
+  | HostMsg
+  | HelloMsg
+  | RosterMsg
+  | FullMsg
+  | SubmitMsg
+  | TaskMsg
+  | ProgressMsg
+  | ReviewMsg
+  | EndMsg
+  | LobbyMsg
 
 export type PeerEvent = { kind: 'join' | 'leave'; peer: string; user: string }
 
@@ -49,6 +69,17 @@ function parseShow(raw: unknown): Show | null {
   if (s.kind !== 'drawing') return null
   const drawing = parseDrawing(s.drawing)
   return drawing ? { kind: 'drawing', drawing } : null
+}
+
+function parseReviewPage(raw: unknown): ReviewPage | null {
+  if (typeof raw !== 'object' || raw === null) return null
+  const c = raw as Record<string, unknown>
+  const by = typeof c.by === 'string' ? cleanName(c.by) : null
+  if (!by) return null
+  if (c.kind === 'prompt') return typeof c.word === 'string' && c.word ? { kind: 'prompt', by, word: c.word } : null
+  if (c.kind !== 'draw' && c.kind !== 'guess') return null
+  const drawing = parseDrawing(c.drawing)
+  return drawing ? { kind: c.kind, by, drawing } : null
 }
 
 /** Parses anything that came off the wire once, at the edge. Malformed input is dropped. */
@@ -85,8 +116,18 @@ export function parseMsg(raw: unknown): Msg | null {
       const submitted = m.submitted.flatMap((id) => parsePlayerId(id) ?? [])
       return submitted.length === m.submitted.length ? { type: 'progress', term: m.term, step: m.step, submitted } : null
     }
-    case 'done':
-      return isCount(m.term) ? { type: 'done', term: m.term } : null
+    case 'review': {
+      const content = parseReviewPage(m.content)
+      if (!content || !isCount(m.term) || !isCount(m.chain) || !isCount(m.page) || !isCount(m.total)) return null
+      if (m.chain >= m.total || m.page > m.total) return null
+      // Page 0 is the prompt and page k is the page step k − 1 made, so the kind follows from the page number.
+      if (content.kind !== (m.page === 0 ? 'prompt' : kindOf(m.page - 1))) return null
+      return { type: 'review', term: m.term, chain: m.chain, page: m.page, total: m.total, content }
+    }
+    case 'end':
+      return isCount(m.term) ? { type: 'end', term: m.term } : null
+    case 'lobby':
+      return isCount(m.term) ? { type: 'lobby', term: m.term } : null
     default:
       return null
   }

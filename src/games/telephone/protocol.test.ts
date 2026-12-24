@@ -204,14 +204,13 @@ describe('game messages', () => {
     })
   })
 
-  it('accepts progress and done', () => {
+  it('accepts progress', () => {
     expect(parseMsg({ type: 'progress', term: 0, step: 1, submitted: [pid(1), pid(2)] })).toEqual({
       type: 'progress',
       term: 0,
       step: 1,
       submitted: [pid(1), pid(2)],
     })
-    expect(parseMsg({ type: 'done', term: 0 })).toEqual({ type: 'done', term: 0 })
   })
 
   const task = { type: 'task', term: 0, step: 0, total: 3, kind: 'draw', remainingMs: 1, show: { kind: 'word', word: 'a' } }
@@ -226,7 +225,61 @@ describe('game messages', () => {
     ['a task with a bad drawing', { ...task, show: { kind: 'drawing', drawing: 'x' } }],
     ['a task with negative time left', { ...task, remainingMs: -5 }],
     ['progress with a bad player id', { type: 'progress', term: 0, step: 0, submitted: ['nope'] }],
-    ['done without a term', { type: 'done' }],
+  ])('returns null for %s', (_name, raw) => {
+    expect(parseMsg(raw)).toBeNull()
+  })
+})
+
+describe('review messages', () => {
+  const review = { type: 'review', term: 0, chain: 1, page: 2, total: 3, content: { kind: 'guess', by: '小美', drawing: [stroke] } }
+
+  it('accepts the prompt on page 0 and a drawing or a guess on later pages', () => {
+    const prompt = { ...review, chain: 0, page: 0, content: { kind: 'prompt', by: '阿明', word: '貓' } }
+    expect(parseMsg(prompt)).toEqual(prompt)
+    expect(parseMsg({ ...review, page: 1, content: { kind: 'draw', by: '阿明', drawing: [stroke] } })).toMatchObject({ page: 1 })
+    expect(parseMsg(review)).toEqual(review)
+    expect(parseMsg({ ...review, content: { kind: 'guess', by: '小美', drawing: [] } })).toMatchObject({ page: 2 })
+  })
+
+  it('accepts the last page of the last chain', () => {
+    const last = { ...review, chain: 2, page: 3, content: { kind: 'draw', by: '小美', drawing: [] } }
+    expect(parseMsg(last)).toEqual(last)
+  })
+
+  it('cleans the name and drops fields it does not know', () => {
+    const msg = parseMsg({ ...review, extra: 1, content: { kind: 'guess', by: '  小美  ', drawing: [], extra: 1 } })
+    expect(msg).toEqual({ ...review, content: { kind: 'guess', by: '小美', drawing: [] } })
+  })
+
+  it('accepts end and lobby with a term', () => {
+    expect(parseMsg({ type: 'end', term: 0 })).toEqual({ type: 'end', term: 0 })
+    expect(parseMsg({ type: 'lobby', term: 2 })).toEqual({ type: 'lobby', term: 2 })
+  })
+
+  it.each([
+    ['a missing content', { ...review, content: undefined }],
+    ['a null content', { ...review, content: null }],
+    ['an unknown content kind', { ...review, content: { kind: 'video', by: 'a' } }],
+    ['a prompt with an empty word', { ...review, page: 0, content: { kind: 'prompt', by: 'a', word: '' } }],
+    ['a drawing without strokes array', { ...review, content: { kind: 'guess', by: 'a', drawing: 'x' } }],
+    ['a drawing with a bad stroke', { ...review, content: { kind: 'guess', by: 'a', drawing: [{ ...stroke, color: 9 }] } }],
+    ['a blank name', { ...review, content: { kind: 'guess', by: '  ', drawing: [] } }],
+    ['a missing name', { ...review, content: { kind: 'guess', drawing: [] } }],
+    ['a prompt on a later page', { ...review, content: { kind: 'prompt', by: 'a', word: 'x' } }],
+    ['a drawing on page 0', { ...review, page: 0, content: { kind: 'draw', by: 'a', drawing: [] } }],
+    ['a draw on a guess page', { ...review, content: { kind: 'draw', by: 'a', drawing: [] } }],
+    ['a guess on a draw page', { ...review, page: 1, content: { kind: 'guess', by: 'a', drawing: [] } }],
+    ['a chain past the last', { ...review, chain: 3 }],
+    ['a page past the last', { ...review, page: 4 }],
+    ['no chains', { ...review, total: 0, chain: 0, page: 0 }],
+    ['a negative chain', { ...review, chain: -1 }],
+    ['a fractional page', { ...review, page: 1.5 }],
+    ['a string page', { ...review, page: '2' }],
+    ['a missing term', { ...review, term: undefined }],
+    ['a missing total', { ...review, total: undefined }],
+    ['end without a term', { type: 'end' }],
+    ['lobby with a string term', { type: 'lobby', term: '0' }],
+    ['the retired done message', { type: 'done', term: 0 }],
   ])('returns null for %s', (_name, raw) => {
     expect(parseMsg(raw)).toBeNull()
   })

@@ -1,6 +1,6 @@
 # Telephone game flow
 
-One round of 你畫我猜傳話 in word-bank mode (dev builds only). The host picks a bank and the time per step, then every player draws their own word; each later step passes every chain to the next player, alternating guess (written on the canvas) and draw, until each chain has been through everyone. The host owns the clock: phones submit on their own when time runs out, and the host fills a blank page for anyone still missing 3 s after the deadline. When everyone has submitted, the next step starts without waiting.
+One round of 你畫我猜傳話 in word-bank mode (dev builds only). The host picks a bank and the time per step, then every player draws their own word; each later step passes every chain to the next player, alternating guess (written on the canvas) and draw, until each chain has been through everyone, then the host flips through them ([telephone-review.md](telephone-review.md)). The host owns the clock: phones submit on their own when time runs out, and the host fills a blank page for anyone still missing 3 s after the deadline. When everyone has submitted, the next step starts without waiting.
 
 ## Sub-features
 
@@ -9,7 +9,7 @@ One round of 你畫我猜傳話 in word-bank mode (dev builds only). The host pi
 - `flow.submit`: `送出` → `已送出` stamp and `等其他人… k / N`.
 - `flow.timeout`: a player who does nothing submits what is on the canvas (blank) at the deadline.
 - `flow.rotation`: on step s player p holds chain (p − s) mod N, so it shows what player p − 1 made on the step before.
-- `flow.done`: after N steps every phone shows `全部完成`; host button `關房`, players `離開`.
+- `flow.done`: after N steps every phone goes straight to the review, chain 1 page 1 (`出題 · <owner>` and the word); recipe in [telephone-review.md](telephone-review.md).
 
 ## How to get to it (user POV)
 
@@ -25,7 +25,7 @@ Preconditions: three contexts `t-a` (host), `t-b`, `t-c` in one room with the lo
 - **Timeout**: leave one player untouched. The next step must start at the deadline (host start + draw seconds), not 3 s later; 3 s later would mean the host filled the page, not the phone.
 - **Rotation**: on the next step read canvas `上一頁` on every page (`getImageData` bounding box or corner samples) and match each to the shape player p − 1 drew. The untouched player's successor sees 0 inked pixels and `空白`.
 - **Early advance**: when everyone submits, the next step starts well before the deadline (compare `__log` times).
-- **Done**: after the last step `wait_for ["全部完成"]` on every page.
+- **Done**: after the last step `wait_for ["出題 ·"]` on every page (there is no `全部完成` screen any more).
 - **Errors**: `__verify.errors()` → `[]`; console only relay warns and the getImageData readback warn.
 
 ## Gotchas

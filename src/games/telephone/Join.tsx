@@ -5,11 +5,13 @@ import type { Task } from './game'
 import { joinNet, type Net } from './net'
 import type { Player } from './player'
 import { pickHost } from './protocol'
+import Review from './Review'
+import { foldReview, type ReviewView } from './reviewView'
 import type { RoomCode } from './roomCode'
 import Step from './Step'
 
 /** Where the game stands, as one host last told us. `endsAt` is on this phone's clock. */
-type Play = { task: Task; submitted: number } | 'done'
+type Play = { kind: 'step'; task: Task; submitted: number } | { kind: 'review'; view: ReviewView } | { kind: 'end' }
 
 const SLOW_MS = 15_000
 
@@ -50,15 +52,22 @@ export default function Join({ self, code, online, onLeave }: Props) {
         setLobbies((prev) => new Map(prev).set(from, 'full'))
       } else if (msg.type === 'task') {
         const task: Task = { step: msg.step, total: msg.total, kind: msg.kind, show: msg.show, endsAt: Date.now() + msg.remainingMs }
-        setPlays((prev) => new Map(prev).set(from, { task, submitted: 0 }))
+        setPlays((prev) => new Map(prev).set(from, { kind: 'step', task, submitted: 0 }))
       } else if (msg.type === 'progress') {
         setPlays((prev) => {
           const play = prev.get(from)
-          if (play === undefined || play === 'done' || play.task.step !== msg.step) return prev
+          if (play?.kind !== 'step' || play.task.step !== msg.step) return prev
           return new Map(prev).set(from, { ...play, submitted: msg.submitted.length })
         })
-      } else if (msg.type === 'done') {
-        setPlays((prev) => new Map(prev).set(from, 'done'))
+      } else if (msg.type === 'review') {
+        setPlays((prev) => {
+          const play = prev.get(from)
+          return new Map(prev).set(from, { kind: 'review', view: foldReview(play?.kind === 'review' ? play.view : null, msg) })
+        })
+      } else if (msg.type === 'end') {
+        setPlays((prev) => new Map(prev).set(from, { kind: 'end' }))
+      } else if (msg.type === 'lobby') {
+        setPlays((prev) => without(prev, from))
       }
     })
     net.onPeer((e) => {
@@ -84,7 +93,7 @@ export default function Join({ self, code, online, onLeave }: Props) {
   const play = host === null ? undefined : plays.get(host)
   useWakeLock(play !== undefined)
 
-  if (host !== null && play !== undefined && play !== 'done') {
+  if (host !== null && play?.kind === 'step') {
     return (
       <Step
         key={play.task.step}
@@ -94,12 +103,16 @@ export default function Join({ self, code, online, onLeave }: Props) {
       />
     )
   }
-  if (play === 'done') {
+  if (play?.kind === 'review') {
+    const { chain, total, page, pages } = play.view
+    return <Review chain={chain} total={total} page={page} pages={[...pages.values()]} />
+  }
+  if (play?.kind === 'end') {
     return (
       <main className="flex flex-1 flex-col gap-6 py-2">
         <div className="flex flex-1 flex-col items-center justify-center gap-4">
-          <p role="status" className="stamp text-5xl">全部完成</p>
-          <p className="text-lg text-muted-foreground">每條傳話都回到出題者手上了</p>
+          <p role="status" className="stamp text-5xl">回顧完了</p>
+          <p className="text-lg text-muted-foreground">等主機再玩一局或關房</p>
         </div>
         <Button variant="outline" size="lg" className="w-full" onClick={onLeave}>
           離開
