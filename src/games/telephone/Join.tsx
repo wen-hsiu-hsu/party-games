@@ -84,6 +84,9 @@ export default function Join({ self, code, online, onLeave }: Props) {
       } else if (msg.type === 'lobby') {
         clearDraft(code)
         setPlays((prev) => without(prev, from))
+        // A phone turned away (game running, or full) gets another chance in the new lobby.
+        setLobbies((prev) => (typeof prev.get(from) === 'string' ? without(prev, from) : prev))
+        net.send({ type: 'hello', playerId: self.id, name: self.name }, from)
       }
     })
     net.onPeer((e) => {
@@ -120,10 +123,10 @@ export default function Join({ self, code, online, onLeave }: Props) {
   useEffect(() => {
     if (!online) return
     const onVisible = () => {
-      if (document.visibilityState !== 'visible') return
+      if (document.visibilityState !== 'visible' || hostRef.current === null) return
       pending.current?.()
       pending.current = probeHost({
-        ping: () => hostRef.current !== null && netRef.current?.send({ type: 'ping' }, hostRef.current),
+        ping: () => netRef.current?.send({ type: 'ping' }, hostRef.current!),
         after: (fn, ms) => {
           const timer = setTimeout(fn, ms)
           return () => clearTimeout(timer)
