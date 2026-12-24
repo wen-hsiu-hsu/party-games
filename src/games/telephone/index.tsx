@@ -5,6 +5,8 @@ import { Button } from '@/components/ui/button'
 import CanvasSandbox from './CanvasSandbox'
 import Join from './Join'
 import Lobby from './Lobby'
+import NameForm from './NameForm'
+import { loadName } from './player'
 import { parseRoomCode } from './roomCode'
 
 function subscribeOnline(onChange: () => void) {
@@ -24,6 +26,22 @@ export default function Telephone() {
   const online = useSyncExternalStore(subscribeOnline, getOnline)
   const [params, setParams] = useSearchParams()
   const [view, setView] = useState<View>('menu')
+  const [name, setName] = useState(loadName)
+  const [editing, setEditing] = useState(false)
+
+  // Everything past this point needs a nickname, a player arriving by QR included. A saved one skips the form, so a reload never asks again.
+  if (!name || editing) {
+    return (
+      <NameForm
+        initial={name}
+        onDone={(n) => {
+          setName(n)
+          setEditing(false)
+        }}
+        onCancel={name ? () => setEditing(false) : undefined}
+      />
+    )
+  }
 
   // The URL is the source of truth for a player, so a reload or a scanned QR lands in the same room.
   const room = parseRoomCode(params.get('room') ?? '')
@@ -34,6 +52,8 @@ export default function Telephone() {
   return (
     <Menu
       online={online}
+      name={name}
+      onEditName={() => setEditing(true)}
       onHost={() => setView('host')}
       onCanvas={() => setView('canvas')}
       onJoin={(code) => setParams({ room: code }, { replace: true })}
@@ -43,12 +63,14 @@ export default function Telephone() {
 
 type MenuProps = {
   online: boolean
+  name: string
+  onEditName: () => void
   onHost: () => void
   onCanvas: () => void
   onJoin: (code: string) => void
 }
 
-function Menu({ online, onHost, onCanvas, onJoin }: MenuProps) {
+function Menu({ online, name, onEditName, onHost, onCanvas, onJoin }: MenuProps) {
   const [input, setInput] = useState('')
   const code = parseRoomCode(input)
 
@@ -64,6 +86,13 @@ function Menu({ online, onHost, onCanvas, onJoin }: MenuProps) {
         </Link>
         <h1 className="misprint text-4xl font-display font-black">你畫我猜傳話</h1>
       </header>
+
+      <p className="flex items-center gap-2 text-lg">
+        <span>暱稱：{name}</span>
+        <Button variant="outline" size="sm" onClick={onEditName}>
+          改
+        </Button>
+      </p>
 
       {!online && (
         <p role="status" className="stamp self-start text-lg text-destructive">
