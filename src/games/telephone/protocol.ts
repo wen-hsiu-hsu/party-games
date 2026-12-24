@@ -50,10 +50,13 @@ export type ProgressMsg = { type: 'progress'; term: number; step: Slot; submitte
 /**
  * Host to everyone: the review is on page `page` of chain `chain`, with the content of that one page.
  * `total` is the number of chains, and every chain has `pageCount` pages (the prompt, then one per step).
+ * `seq` counts the host's `review` messages in send order. A page that is too big for one frame travels in parts, and a
+ * smaller message sent after it can arrive first, so the receiver puts them back in order by `seq`.
  */
 export type ReviewMsg = {
   type: 'review'
   term: number
+  seq: number
   chain: number
   page: number
   total: number
@@ -328,11 +331,11 @@ export function parseMsg(raw: unknown): Msg | null {
     }
     case 'review': {
       const content = parseReviewPage(m.content)
-      if (!content || !isCount(m.term) || !isCount(m.chain) || !isCount(m.page) || !isCount(m.total) || !isCount(m.pageCount)) return null
+      if (!content || !isCount(m.term) || !isCount(m.seq) || !isCount(m.chain) || !isCount(m.page) || !isCount(m.total) || !isCount(m.pageCount)) return null
       if (m.chain >= m.total || m.page >= m.pageCount || m.pageCount > m.total + 1) return null
       // Page 0 is the prompt and page k is the page step k − 1 made, so the kind follows from the page number.
       if (content.kind !== (m.page === 0 ? 'prompt' : kindOf(m.page - 1))) return null
-      return { type: 'review', term: m.term, chain: m.chain, page: m.page, total: m.total, pageCount: m.pageCount, content }
+      return { type: 'review', term: m.term, seq: m.seq, chain: m.chain, page: m.page, total: m.total, pageCount: m.pageCount, content }
     }
     case 'end':
       return isCount(m.term) ? { type: 'end', term: m.term } : null

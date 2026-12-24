@@ -64,6 +64,9 @@ export default function Lobby({ net, self, code, online, init, resumed, onStepDo
   const gameRef = useRef<Game | null>(init.game)
   // Numbers this term's replica events. It also outlives a reconnect, so the players' copies stay in step.
   const seqRef = useRef(0)
+  // Numbers this term's `review` messages in send order (it outlives a reconnect too). A big page is sent in parts and a
+  // smaller message sent after it can arrive first; players put the pages back by this number.
+  const reviewSeqRef = useRef(0)
   const resumedRef = useRef(resumed)
   // Set by the effect while connected. Buttons feed the game through it.
   const applyRef = useRef<((e: HostEvent) => void) | null>(null)
@@ -126,7 +129,10 @@ export default function Lobby({ net, self, code, online, init, resumed, onStepDo
     const sendReview = (g: Extract<Game, { phase: 'review' }>, from: number, to?: string) => {
       for (let page = from; page <= g.page; page++) {
         const content = reviewPage(g, g.chain, page)
-        net.send({ type: 'review', term, chain: g.chain, page, total: g.players.length, pageCount: pageCount(g), content }, to)
+        net.send(
+          { type: 'review', term, seq: reviewSeqRef.current++, chain: g.chain, page, total: g.players.length, pageCount: pageCount(g), content },
+          to,
+        )
       }
     }
     const apply = (e: HostEvent) => {

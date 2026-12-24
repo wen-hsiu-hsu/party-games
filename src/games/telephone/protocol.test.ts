@@ -275,7 +275,7 @@ describe('game messages', () => {
 })
 
 describe('review messages', () => {
-  const review = { type: 'review', term: 0, chain: 1, page: 2, total: 3, pageCount: 4, content: { kind: 'guess', by: '小美', drawing: [stroke] } }
+  const review = { type: 'review', term: 0, seq: 5, chain: 1, page: 2, total: 3, pageCount: 4, content: { kind: 'guess', by: '小美', drawing: [stroke] } }
 
   it('accepts the prompt on page 0 and a drawing or a guess on later pages', () => {
     const prompt = { ...review, chain: 0, page: 0, content: { kind: 'prompt', by: '阿明', prompt: { kind: 'word', word: '貓' } } }
@@ -349,6 +349,9 @@ describe('review messages', () => {
     ['a fractional page', { ...review, page: 1.5 }],
     ['a string page', { ...review, page: '2' }],
     ['a missing term', { ...review, term: undefined }],
+    ['a missing seq', { ...review, seq: undefined }],
+    ['a negative seq', { ...review, seq: -1 }],
+    ['a string seq', { ...review, seq: '5' }],
     ['a missing total', { ...review, total: undefined }],
     ['end without a term', { type: 'end' }],
     ['lobby with a string term', { type: 'lobby', term: '0' }],
