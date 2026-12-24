@@ -16,6 +16,7 @@ import {
   resume,
   resumeReplica,
   shouldTakeOver,
+  silentFor,
   successors,
   takeoverAfter,
   type Holder,
@@ -35,6 +36,8 @@ const mark = (player: number, step: number): Drawing => [{ color: 0, size: 0, er
 const L = '0123456789abcdef' as Lineage
 const M = 'fedcba9876543210' as Lineage
 const T0 = 1_000_000
+// Connected peers besides the old host: someone to host for.
+const PEERS = 1
 
 const announced = (playerId: PlayerId, term: number, extra: Partial<KnownHost> = {}): KnownHost => ({
   term,
@@ -78,35 +81,44 @@ const submitAll = (g: Game, step: Slot, who: number[], now: number): GameEvent[]
 describe('beats', () => {
   const a = { ...announced(id(1), 1), peer: 'b' }
 
-  it('lets the higher term of a lineage win, whatever the order', () => {
+  it('lets the higher term of a lineage win, whatever the player ids', () => {
     const old = { ...announced(id(0), 0), peer: 'a' }
-    expect(beats(a, old, [id(0), id(1)])).toBe(true)
-    expect(beats(old, a, [id(0), id(1)])).toBe(false)
+    expect(beats(a, old)).toBe(true)
+    expect(beats(old, a)).toBe(false)
   })
 
-  it('lets whoever comes first in the roster win at the same term, then the smaller peer id', () => {
+  it('lets the smaller player id win at the same term, then the smaller peer id', () => {
     const c = { ...announced(id(2), 1), peer: 'a' }
-    expect(beats(a, c, [id(0), id(1), id(2)])).toBe(true)
-    expect(beats(c, a, [id(0), id(1), id(2)])).toBe(false)
-    expect(beats(c, a, [])).toBe(true)
-    expect(beats(a, a, [])).toBe(false)
+    expect(beats(a, c)).toBe(true)
+    expect(beats(c, a)).toBe(false)
+    const twin = { ...a, peer: 'c' }
+    expect(beats(a, twin)).toBe(true)
+    expect(beats(twin, a)).toBe(false)
+    expect(beats(a, a)).toBe(false)
   })
 
   it('keeps a room code for the room opened first, whatever its term; a tie goes to the smaller lineage', () => {
     const other = { ...announced(id(5), 0), lineage: M, openedAt: T0 + 1, peer: 'z' }
-    expect(beats(a, other, [])).toBe(true)
-    expect(beats(other, a, [])).toBe(false)
+    expect(beats(a, other)).toBe(true)
+    expect(beats(other, a)).toBe(false)
     const twin = { ...other, openedAt: T0 }
-    expect(beats(a, twin, [])).toBe(true)
-    expect(beats(twin, a, [])).toBe(false)
+    expect(beats(a, twin)).toBe(true)
+    expect(beats(twin, a)).toBe(false)
+  })
+
+  // Two pages, a lobby host each, at the same term: each asks `beats` about the other. Exactly one of them stays host.
+  it('has two hosts of one term agree on which one steps down, whoever asks', () => {
+    for (const [x, y] of [[0, 1], [1, 0], [2, 3], [3, 0]]) {
+      const hx = { ...announced(id(x), 2), peer: `p${x}` }
+      const hy = { ...announced(id(y), 2), peer: `p${y}` }
+      expect([beats(hy, hx), beats(hx, hy)].filter(Boolean)).toHaveLength(1)
+    }
   })
 })
 
 describe('pickHost', () => {
-  const order = [id(0), id(1), id(2)]
-
   it('has no host before anyone announces', () => {
-    expect(pickHost(new Map(), T0, order, null)).toBeNull()
+    expect(pickHost(new Map(), T0, T0, null)).toBeNull()
   })
 
   it('ignores a host of a smaller term: the new host wins over the old one', () => {
@@ -114,26 +126,42 @@ describe('pickHost', () => {
       ['old', announced(id(0), 0)],
       ['new', announced(id(1), 1)],
     ])
-    expect(pickHost(hosts, T0, order, null)).toBe('new')
-    expect(pickHost(hosts, T0, order, { lineage: L, term: 0 })).toBe('new')
+    expect(pickHost(hosts, T0, T0, null)).toBe('new')
+    expect(pickHost(hosts, T0, T0, { lineage: L, term: 0 })).toBe('new')
   })
 
   it('never goes back to an older term of its lineage, even when that host is the only one left', () => {
     const hosts = new Map([['old', announced(id(0), 0)]])
-    expect(pickHost(hosts, T0, order, { lineage: L, term: 1 })).toBeNull()
+    expect(pickHost(hosts, T0, T0, { lineage: L, term: 1 })).toBeNull()
   })
 
   it('stops following a host silent for HOST_GRACE_MS', () => {
     const hosts = new Map([['a', announced(id(0), 0)]])
-    expect(pickHost(hosts, T0 + HOST_GRACE_MS - 1, order, null)).toBe('a')
-    expect(pickHost(hosts, T0 + HOST_GRACE_MS, order, null)).toBeNull()
+    expect(pickHost(hosts, T0 + HOST_GRACE_MS - 1, T0, null)).toBe('a')
+    expect(pickHost(hosts, T0 + HOST_GRACE_MS, T0, null)).toBeNull()
   })
 
-  it('settles two hosts of one term by roster order, whatever order they were heard in', () => {
+  it('settles two hosts of one term by player id, whatever order they were heard in', () => {
     const b = announced(id(1), 1)
     const c = announced(id(2), 1)
-    expect(pickHost(new Map([['c', c], ['b', b]]), T0, order, null)).toBe('b')
-    expect(pickHost(new Map([['b', b], ['c', c]]), T0, order, null)).toBe('b')
+    expect(pickHost(new Map([['c', c], ['b', b]]), T0, T0, null)).toBe('b')
+    expect(pickHost(new Map([['b', b], ['c', c]]), T0, T0, null)).toBe('b')
+  })
+
+  // A player that is no holder knows no roster, a holder knows its own copy: neither may change who wins.
+  it('picks the same of three hosts of one term from every ordering they can be heard in', () => {
+    const hosts = [['x', announced(id(2), 1)], ['y', announced(id(0), 1)], ['z', announced(id(1), 1)]] as const
+    const orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]
+    for (const o of orders) expect(pickHost(new Map(o.map((i) => hosts[i])), T0, T0, null)).toBe('y')
+  })
+
+  it('counts silence from when the page woke up, so a page back from a lock gives its host a whole grace', () => {
+    const hosts = new Map([['a', announced(id(0), 0)]])
+    const wokeAt = T0 + 60_000
+    expect(pickHost(hosts, wokeAt, T0, null)).toBeNull()
+    expect(pickHost(hosts, wokeAt, wokeAt, null)).toBe('a')
+    expect(pickHost(hosts, wokeAt + HOST_GRACE_MS - 1, wokeAt, null)).toBe('a')
+    expect(pickHost(hosts, wokeAt + HOST_GRACE_MS, wokeAt, null)).toBeNull()
   })
 
   it('joins the room opened first when two rooms drew one code, and stays in its own once it has one', () => {
@@ -142,8 +170,8 @@ describe('pickHost', () => {
       ['newer', newer],
       ['older', announced(id(0), 0)],
     ])
-    expect(pickHost(hosts, T0, order, null)).toBe('older')
-    expect(pickHost(hosts, T0, order, { lineage: M, term: 0 })).toBe('newer')
+    expect(pickHost(hosts, T0, T0, null)).toBe('older')
+    expect(pickHost(hosts, T0, T0, { lineage: M, term: 0 })).toBe('newer')
   })
 })
 
@@ -164,24 +192,24 @@ describe('who takes over', () => {
     const h = state(players(4).map((p, i) => (i === 1 ? { ...p, online: false } : p)))
     const list = playersOf(h.state)
     // Candidates are p2 (rank 0) and p3 (rank 1); p1 is offline.
-    expect(shouldTakeOver(h, list, id(2), HOST_GRACE_MS - 1)).toBe(false)
-    expect(shouldTakeOver(h, list, id(2), HOST_GRACE_MS)).toBe(true)
-    expect(shouldTakeOver(h, list, id(3), HOST_GRACE_MS)).toBe(false)
-    expect(shouldTakeOver(h, list, id(3), HOST_GRACE_MS + RANK_MS)).toBe(true)
+    expect(shouldTakeOver(h, list, id(2), HOST_GRACE_MS - 1, PEERS)).toBe(false)
+    expect(shouldTakeOver(h, list, id(2), HOST_GRACE_MS, PEERS)).toBe(true)
+    expect(shouldTakeOver(h, list, id(3), HOST_GRACE_MS, PEERS)).toBe(false)
+    expect(shouldTakeOver(h, list, id(3), HOST_GRACE_MS + RANK_MS, PEERS)).toBe(true)
   })
 
   it('never picks an offline player or the old host, however long the silence', () => {
     const h = state(players(4).map((p, i) => (i === 1 ? { ...p, online: false } : p)))
     const list = playersOf(h.state)
-    expect(shouldTakeOver(h, list, id(1), 10 * 60_000)).toBe(false)
-    expect(shouldTakeOver(h, list, id(0), 10 * 60_000)).toBe(false)
+    expect(shouldTakeOver(h, list, id(1), 10 * 60_000, PEERS)).toBe(false)
+    expect(shouldTakeOver(h, list, id(0), 10 * 60_000, PEERS)).toBe(false)
   })
 
   it('reads the candidates from the game once one runs, not from the lobby', () => {
     const game = startGame(players(3), prompts(3), seconds, T0)
     const h: Holder = { state: { lineage: L, openedAt: T0, term: 0, host: id(0), lobby: [players(1)[0]], game }, seq: 0 }
     expect(playersOf(h.state)).toEqual(game.players)
-    expect(shouldTakeOver(h, playersOf(h.state), id(1), HOST_GRACE_MS)).toBe(true)
+    expect(shouldTakeOver(h, playersOf(h.state), id(1), HOST_GRACE_MS, PEERS)).toBe(true)
   })
 
   it('lets only the first HOLDERS candidates take over, whoever is offline ahead of them', () => {
@@ -192,10 +220,33 @@ describe('who takes over', () => {
     const someOffline = list.map((p, i) => (i === 1 ? { ...p, online: false } : p))
     expect(holdersOf(someOffline, id(0))).toEqual([id(2), id(3)])
     const h = state(list)
-    for (const third of [3, 4, 5]) expect(shouldTakeOver(h, list, id(third), 10 * 60_000)).toBe(false)
+    for (const third of [3, 4, 5]) expect(shouldTakeOver(h, list, id(third), 10 * 60_000, PEERS)).toBe(false)
     // A holder that left makes room for the next in line, by the newest list and not by an older copy's.
-    expect(shouldTakeOver(h, someOffline, id(3), HOST_GRACE_MS + RANK_MS)).toBe(true)
-    expect(shouldTakeOver(h, list, id(3), HOST_GRACE_MS + RANK_MS)).toBe(false)
+    expect(shouldTakeOver(h, someOffline, id(3), HOST_GRACE_MS + RANK_MS, PEERS)).toBe(true)
+    expect(shouldTakeOver(h, list, id(3), HOST_GRACE_MS + RANK_MS, PEERS)).toBe(false)
+  })
+
+  it('does not take over with no connected peer besides the old host, however long the silence', () => {
+    const h = state(players(4))
+    const list = playersOf(h.state)
+    expect(shouldTakeOver(h, list, id(1), 10 * 60_000, 0)).toBe(false)
+    expect(shouldTakeOver(h, list, id(1), 10 * 60_000, 1)).toBe(true)
+  })
+
+  // The clock a page uses is silentFor: from the later of the host's last word and the page's last wake-up.
+  it('does not take over within a grace of waking, whatever the host was last heard long ago', () => {
+    const h = state(players(4))
+    const list = playersOf(h.state)
+    const heard = T0
+    const wokeAt = T0 + 60_000
+    expect(silentFor(wokeAt, heard, wokeAt)).toBe(0)
+    for (const now of [wokeAt, wokeAt + HOST_GRACE_MS - 1]) expect(shouldTakeOver(h, list, id(1), silentFor(now, heard, wokeAt), PEERS)).toBe(false)
+    expect(shouldTakeOver(h, list, id(1), silentFor(wokeAt + HOST_GRACE_MS, heard, wokeAt), PEERS)).toBe(true)
+    // The second in line also waits its RANK_MS after waking, not after the host's last word.
+    expect(shouldTakeOver(h, list, id(2), silentFor(wokeAt + HOST_GRACE_MS, heard, wokeAt), PEERS)).toBe(false)
+    expect(shouldTakeOver(h, list, id(2), silentFor(wokeAt + HOST_GRACE_MS + RANK_MS, heard, wokeAt), PEERS)).toBe(true)
+    // A host heard after waking counts from that word.
+    expect(silentFor(wokeAt + 20_000, wokeAt + 15_000, wokeAt)).toBe(5000)
   })
 })
 
@@ -330,15 +381,14 @@ describe('resume', () => {
 
 describe('the old host coming back', () => {
   it('steps down when it hears the host that took over, and the players ignore it', () => {
-    const order = players(4).map((p) => p.id)
     const oldHost = { ...announced(id(0), 0), peer: 'a' }
     const newHost = { ...announced(id(1), 1), peer: 'b' }
-    expect(beats(newHost, oldHost, order)).toBe(true)
+    expect(beats(newHost, oldHost)).toBe(true)
     const hosts = new Map([
       ['a', announced(id(0), 0, { heard: T0 + 60_000 })],
       ['b', announced(id(1), 1, { heard: T0 + 60_000 })],
     ])
-    expect(pickHost(hosts, T0 + 60_000, order, { lineage: L, term: 1 })).toBe('b')
+    expect(pickHost(hosts, T0 + 60_000, T0, { lineage: L, term: 1 })).toBe('b')
   })
 
   it('gets its own seat back as a player, with the same chain it held', () => {

@@ -59,29 +59,34 @@ type Ranked = HostInfo & { peer: string }
 
 /**
  * True when host `a` wins over host `b`. Two lineages are two rooms that drew one code: the one opened first keeps it.
- * Within a lineage the higher term wins, then whoever comes first in `order`, then the smaller peer id.
+ * Within a lineage the higher term wins, then the smaller player id, then the smaller peer id. Nothing here depends on
+ * who asks (a roster order is each page's own copy and is not the same everywhere), so every page picks the same one.
  */
-export function beats(a: Ranked, b: Ranked, order: readonly PlayerId[]): boolean {
+export function beats(a: Ranked, b: Ranked): boolean {
   if (a.lineage !== b.lineage) return a.openedAt !== b.openedAt ? a.openedAt < b.openedAt : a.lineage < b.lineage
   if (a.term !== b.term) return a.term > b.term
-  const rank = (id: PlayerId) => (order.includes(id) ? order.indexOf(id) : order.length)
-  if (rank(a.playerId) !== rank(b.playerId)) return rank(a.playerId) < rank(b.playerId)
+  if (a.playerId !== b.playerId) return a.playerId < b.playerId
   return a.peer < b.peer
 }
 
-/** The host to follow: the best by `beats` among those heard within HOST_GRACE_MS, of the lineage and term already followed. */
-export function pickHost(
-  hosts: ReadonlyMap<string, KnownHost>,
-  now: number,
-  order: readonly PlayerId[],
-  seen: Seen | null,
-): string | null {
+/**
+ * How long a page has been without a word from its host, in ms. It counts from the later of the host's last message and
+ * `wokeAt`, the last time the page woke up (joined the room, came back online, came back to the foreground): a page that
+ * was away heard nothing for reasons that say nothing about the host.
+ */
+export const silentFor = (now: number, heard: number, wokeAt: number): number => now - Math.max(heard, wokeAt)
+
+/**
+ * The host to follow: the best by `beats` among those not silent for HOST_GRACE_MS (see `silentFor`), of the lineage and
+ * term already followed.
+ */
+export function pickHost(hosts: ReadonlyMap<string, KnownHost>, now: number, wokeAt: number, seen: Seen | null): string | null {
   let best: Ranked | null = null
   for (const [peer, h] of hosts) {
-    if (now - h.heard >= HOST_GRACE_MS) continue
+    if (silentFor(now, h.heard, wokeAt) >= HOST_GRACE_MS) continue
     if (seen && (h.lineage !== seen.lineage || h.term < seen.term)) continue
     const candidate = { ...h, peer }
-    if (!best || beats(candidate, best, order)) best = candidate
+    if (!best || beats(candidate, best)) best = candidate
   }
   return best?.peer ?? null
 }
@@ -105,13 +110,15 @@ export const holdersOf = (players: readonly Player[], old: PlayerId): PlayerId[]
 export const takeoverAfter = (rank: number): number => HOST_GRACE_MS + rank * RANK_MS
 
 /**
- * True when `self` takes over from the host its copy came from, after `silent` ms without a word from any host.
+ * True when `self` takes over from the host its copy came from, after `silent` ms without a word from any host (see
+ * `silentFor`) and with at least one connected peer besides the old host to host for: a page that lost its own network
+ * hears nobody and must not name itself host of a room it cannot reach.
  * `players` is the newest list the host sent, not the copy's: a player whose copy went stale after it stopped being a
  * holder must not count itself in line.
  */
-export function shouldTakeOver(h: Holder, players: readonly Player[], self: PlayerId, silent: number): boolean {
+export function shouldTakeOver(h: Holder, players: readonly Player[], self: PlayerId, silent: number, others: number): boolean {
   const rank = holdersOf(players, h.state.host).indexOf(self)
-  return rank !== -1 && silent >= takeoverAfter(rank)
+  return rank !== -1 && others > 0 && silent >= takeoverAfter(rank)
 }
 
 /** The whole state, for a peer that says hello or lost track, and for everyone when the lobby changes or a game starts. */

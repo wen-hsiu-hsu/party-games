@@ -2,7 +2,6 @@ import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'rea
 import { Button } from '@/components/ui/button'
 import { useWakeLock } from '@/lib/useWakeLock'
 import { clearDraft, loadSent } from './draft'
-import { probeHost } from './foreground'
 import { slotOf, type Task } from './game'
 import {
   applyReplica,
@@ -12,6 +11,7 @@ import {
   resume,
   resumeReplica,
   shouldTakeOver,
+  silentFor,
   type Holder,
   type HostState,
   type KnownHost,
@@ -38,6 +38,8 @@ type Lobby = readonly Player[] | 'full' | 'started'
 const SLOW_MS = 15_000
 const SYNC_MS = 1000
 const CHECK_MS = 500
+/** A check this late means the page was frozen (a locked phone), whether or not its visibility event has run yet. */
+const FROZEN_MS = 2000
 
 type Props = {
   net: Net
@@ -64,17 +66,18 @@ export default function Join({ net, self, code, online, onTakeOver, onLeave }: P
   // The newest list the host sent. Who is in line to take over is read from it, not from the copy.
   const playersRef = useRef<readonly Player[] | null>(null)
   const seenRef = useRef<Seen | null>(null)
-  const lastRef = useRef<{ heard: number; at: number } | null>(null)
+  const lastRef = useRef<{ heard: number; at: number; peer: string } | null>(null)
   const tasksRef = useRef(0)
-  // Cancels the reload of a `ping` that waits for its `pong`. Set by the visibility listener, cleared by the host's answer.
-  const pending = useRef<(() => void) | null>(null)
   const takeOver = useEffectEvent(onTakeOver)
 
   useEffect(() => {
     if (!online) return
     const hosts = new Map<string, KnownHost>()
-    // Coming back online, give the host a whole grace to be heard again before anyone counts its silence.
-    if (lastRef.current) lastRef.current = { ...lastRef.current, heard: Date.now() }
+    // The last time this page woke up: it joined the room, came back online or came back to the foreground. Silence counts
+    // from here at the earliest (silentFor), so a page that was away waits a whole grace before it names a host gone or takes
+    // over, which leaves the foreground check (below) time to reload a phone whose connections died.
+    let wokeAt = Date.now()
+    let tickAt = wokeAt
     const hello = (to: string) => net.send({ type: 'hello', playerId: self.id, name: self.name }, to)
     // A page with no copy, or one that fell behind, asks its host for the whole state. Only a holder is answered, so one
     // that is not yet may ask again once it is.
@@ -87,8 +90,7 @@ export default function Join({ net, self, code, online, onTakeOver, onLeave }: P
     }
     // Follows the best host in earshot. A new one gets a hello, which brings back its roster, its state and our task.
     const follow = (now: number) => {
-      const order = holderRef.current ? playersOf(holderRef.current.state).map((p) => p.id) : []
-      const next = pickHost(hosts, now, order, seenRef.current)
+      const next = pickHost(hosts, now, wokeAt, seenRef.current)
       // The same peer in a new term (it stepped down and took over again) is a new host too.
       if (next === hostRef.current && (next === null || hosts.get(next)!.term === seenRef.current?.term)) return
       hostRef.current = next
@@ -114,7 +116,7 @@ export default function Join({ net, self, code, online, onTakeOver, onLeave }: P
       // Anyone else's host messages, a host of an older term included, are ignored.
       if (from !== hostRef.current) return
       const at = msg.type === 'host' || msg.type === 'replica' ? msg.at : (lastRef.current?.at ?? 0)
-      lastRef.current = { heard: now, at }
+      lastRef.current = { heard: now, at, peer: from }
       switch (msg.type) {
         case 'roster':
           playersRef.current = msg.players
@@ -123,10 +125,6 @@ export default function Join({ net, self, code, online, onTakeOver, onLeave }: P
         case 'full':
         case 'started':
           setLobby(msg.type)
-          break
-        case 'pong':
-          pending.current?.()
-          pending.current = null
           break
         case 'task': {
           const slot = msg.kind === 'write' ? 'write' : msg.step
@@ -175,21 +173,36 @@ export default function Join({ net, self, code, online, onTakeOver, onLeave }: P
     // A host that went quiet stops being followed after HOST_GRACE_MS. With none left, the candidates take over in turn.
     const check = setInterval(() => {
       const now = Date.now()
+      if (now - tickAt > FROZEN_MS) wokeAt = now
+      tickAt = now
       follow(now)
       const followed = hostRef.current
       const last = lastRef.current
-      setAway(last !== null && (followed === null || now - hosts.get(followed)!.heard >= QUIET_MS))
+      setAway(last !== null && (followed === null || silentFor(now, hosts.get(followed)!.heard, wokeAt) >= QUIET_MS))
       const holder = holderRef.current
-      if (followed !== null || !last || !holder || !shouldTakeOver(holder, playersRef.current ?? playersOf(holder.state), self.id, now - last.heard)) return
+      if (followed !== null || !last || !holder) return
+      const others = net.peers().filter((peer) => peer !== last.peer).length
+      if (!shouldTakeOver(holder, playersRef.current ?? playersOf(holder.state), self.id, silentFor(now, last.heard, wokeAt), others)) return
       const me: Player = { id: self.id, name: self.name, online: true }
       const g = holder.state.game
       const page = g?.phase === 'step' || g?.phase === 'write' ? loadSent(code, slotOf(g)) : null
       takeOver(resume(holder.state, me, last.at, now, page), resumeReplica(holder, me, last.at, now, page))
     }, CHECK_MS)
+    // Coming back to the foreground, ask the room whether we are still connected. A phone that was locked has usually lost
+    // its connections (T0), so no answer within PONG_MS means reload: the new page rejoins with the same PlayerId and the
+    // host sends the step it is on. 假設，待真機驗證（A6）: see PONG_MS. With no host ever heard there is nothing to ask.
+    // The check is the net's, so it still runs when this screen gives way to the host's.
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return
+      wokeAt = Date.now()
+      if (lastRef.current !== null) net.probe()
+    }
+    document.addEventListener('visibilitychange', onVisible)
     const timer = setTimeout(() => setSlow(true), SLOW_MS)
     return () => {
       clearInterval(check)
       clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisible)
       offMessage()
       offPeer()
       hostRef.current = null
@@ -204,32 +217,6 @@ export default function Join({ net, self, code, online, onTakeOver, onLeave }: P
   // Everyone in the game as the host last listed them, with who is offline.
   const roster = Array.isArray(lobby) ? lobby : []
   useWakeLock(play !== null)
-
-  // Coming back to the foreground, ask the host whether we are still connected. A phone that was locked has usually lost
-  // its connection (T0), so no answer within PONG_MS means reload: the new page rejoins with the same PlayerId and the host
-  // sends the step it is on. 假設，待真機驗證（A6）: see PONG_MS. With no host yet there is nothing to ask.
-  useEffect(() => {
-    if (!online) return
-    const onVisible = () => {
-      const to = hostRef.current
-      if (document.visibilityState !== 'visible' || to === null) return
-      pending.current?.()
-      pending.current = probeHost({
-        ping: () => net.send({ type: 'ping' }, to),
-        after: (fn, ms) => {
-          const timer = setTimeout(fn, ms)
-          return () => clearTimeout(timer)
-        },
-        reload: () => location.reload(),
-      })
-    }
-    document.addEventListener('visibilitychange', onVisible)
-    return () => {
-      document.removeEventListener('visibilitychange', onVisible)
-      pending.current?.()
-      pending.current = null
-    }
-  }, [net, online])
 
   // Over whatever is on screen, without moving it: the canvas must not jump under a finger.
   const banner: ReactNode = away && (

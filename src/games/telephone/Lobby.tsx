@@ -4,7 +4,6 @@ import { Button } from '@/components/ui/button'
 import { builtinBanks, loadCustomBanks } from '@/games/banks'
 import { useWakeLock } from '@/lib/useWakeLock'
 import { clearDraft } from './draft'
-import { probeHost } from './foreground'
 import {
   DEFAULT_SECONDS,
   pageCount,
@@ -200,13 +199,11 @@ export default function Lobby({ net, self, code, online, init, resumed, onStepDo
         roster = next
       }
     })
-    let probing: (() => void) | null = null
     const offMessage = net.onMessage((msg, from) => {
       if (msg.type === 'host') {
-        // Another host. Of this room (a handover this page missed, or a second candidate), the better one stays host;
-        // of another room that drew the same code, the newer room moves to a fresh code.
-        const order = (gameRef.current?.players ?? roster.players).map((p) => p.id)
-        if (beats({ ...msg, peer: from }, { term, lineage, openedAt, playerId: me.id, peer: '' }, order)) {
+        // Another host. Of this room (a handover this page missed, or a second candidate), the better one stays host, the
+        // same one on every page; of another room that drew the same code, the newer room moves to a fresh code.
+        if (beats({ ...msg, peer: from }, { term, lineage, openedAt, playerId: me.id, peer: '' })) {
           if (msg.lineage === lineage) stepDown()
           else recode()
         }
@@ -215,9 +212,6 @@ export default function Lobby({ net, self, code, online, init, resumed, onStepDo
         if (by) apply({ type: 'submit', by, step: msg.step, drawing: msg.drawing, now: Date.now() })
       } else if (msg.type === 'ping') {
         net.send({ type: 'pong' }, from)
-      } else if (msg.type === 'pong') {
-        probing?.()
-        probing = null
       } else if (msg.type === 'sync') {
         const owner = roster.peers.get(from)
         if (owner && holders().includes(owner)) sendState(from)
@@ -259,16 +253,7 @@ export default function Lobby({ net, self, code, online, init, resumed, onStepDo
     // A host back in the foreground with dead connections must not go on as host: no `pong` from anyone and it reloads,
     // which brings it back as a player. With nobody connected there is nobody to ask, and nothing to lose by staying.
     const onVisible = () => {
-      if (document.visibilityState !== 'visible' || roster.peers.size === 0) return
-      probing?.()
-      probing = probeHost({
-        ping: () => net.send({ type: 'ping' }),
-        after: (fn, ms) => {
-          const timer = setTimeout(fn, ms)
-          return () => clearTimeout(timer)
-        },
-        reload: () => location.reload(),
-      })
+      if (document.visibilityState === 'visible' && roster.peers.size > 0) net.probe()
     }
     document.addEventListener('visibilitychange', onVisible)
     return () => {
@@ -278,7 +263,6 @@ export default function Lobby({ net, self, code, online, init, resumed, onStepDo
       offPeer()
       offMessage()
       document.removeEventListener('visibilitychange', onVisible)
-      probing?.()
       applyRef.current = null
       setPlayers([me])
     }
