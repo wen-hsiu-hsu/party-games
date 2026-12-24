@@ -7,6 +7,7 @@ import {
   DEFAULT_SECONDS,
   pickWords,
   reduce,
+  reviewPage,
   startGame,
   submitted,
   taskFor,
@@ -17,11 +18,12 @@ import { joinNet } from './net'
 import { addHello, MAX_PLAYERS, MIN_PLAYERS, newRoster, removePeer, type Player, type PlayerId, type Roster } from './player'
 import type { Msg } from './protocol'
 import { randomRoomCode } from './roomCode'
+import Review from './Review'
 import Setup from './Setup'
 import Step from './Step'
 
-/** Starting is an event like any other, so one function applies every change to the game and tells the players. */
-type HostEvent = GameEvent | { type: 'start'; game: Game }
+/** Starting and starting over are events like any other, so one function applies every change to the game and tells the players. */
+type HostEvent = GameEvent | { type: 'start'; game: Game } | { type: 'again' }
 
 const TICK_MS = 250
 
@@ -74,14 +76,33 @@ export default function Lobby({ self, online, onClose }: Props) {
       const { endsAt, ...rest } = task
       toPlayer(id, { type: 'task', term: 0, ...rest, remainingMs: Math.max(0, endsAt - now) })
     }
+    // Pages `from`…`g.page` of the chain on screen, one message each, to everyone or to one peer.
+    const sendReview = (g: Extract<Game, { phase: 'review' }>, from: number, to?: string) => {
+      for (let page = from; page <= g.page; page++) {
+        const content = reviewPage(g, g.chain, page)
+        net.send({ type: 'review', term: 0, chain: g.chain, page, total: g.players.length, content }, to)
+      }
+    }
     const apply = (e: HostEvent) => {
       const prev = gameRef.current
+      if (e.type === 'again') {
+        if (prev?.phase !== 'end') return
+        // The roster stays as it was; players only need to be told to show it again.
+        gameRef.current = null
+        setGame(null)
+        setSetup(false)
+        net.send({ type: 'lobby', term: 0 })
+        net.send(rosterMsg())
+        return
+      }
       const next = e.type === 'start' ? e.game : prev && reduce(prev, e)
       if (!next || next === prev) return
       gameRef.current = next
       setGame(next)
       const now = Date.now()
-      if (next.phase === 'done') net.send({ type: 'done', term: 0 })
+      if (next.phase === 'end') net.send({ type: 'end', term: 0 })
+      // Within a chain only the new page is news. A different chain, backwards included, has to be shown from its prompt.
+      else if (next.phase === 'review') sendReview(next, prev?.phase === 'review' && prev.chain === next.chain ? next.page : 0)
       else if (prev?.phase !== 'step' || prev.step !== next.step) for (const p of next.players) sendTask(next, p.id, now)
       else net.send({ type: 'progress', term: 0, step: next.step, submitted: submitted(next) })
     }
@@ -105,9 +126,12 @@ export default function Lobby({ self, online, onClose }: Props) {
         if (g) {
           // Mid-game only the players already in it count: a reload gets its current task back, a newcomer nothing.
           if (!g.players.some((p) => p.id === msg.playerId)) return
+          // A player who reloaded was dropped from the roster when the old connection left and is back now.
+          // Going through `update` keeps the screen's list, and later the lobby after 再玩一局, in step with it.
           const next = addHello(roster, from, { id: msg.playerId, name: msg.name })
-          if (next !== 'full') roster = next
-          if (g.phase === 'done') net.send({ type: 'done', term: 0 }, from)
+          if (next !== 'full') update(next)
+          if (g.phase === 'end') net.send({ type: 'end', term: 0 }, from)
+          else if (g.phase === 'review') sendReview(g, 0, from)
           else sendTask(g, msg.playerId, Date.now())
           return
         }
@@ -142,13 +166,46 @@ export default function Lobby({ self, online, onClose }: Props) {
       />
     )
   }
-  if (game?.phase === 'done') {
+  if (game?.phase === 'review') {
+    const pages = Array.from({ length: game.page + 1 }, (_, page) => reviewPage(game, game.chain, page))
     return (
-      <main className="flex flex-1 flex-col gap-6 py-2">
+      <Review
+        chain={game.chain}
+        total={game.players.length}
+        page={game.page}
+        pages={pages}
+        actions={
+          <>
+            <Button
+              variant="outline"
+              size="lg"
+              className="h-14 flex-1 text-xl"
+              disabled={game.chain === 0 && game.page === 0}
+              onClick={() => applyRef.current?.({ type: 'prev' })}
+            >
+              上一頁
+            </Button>
+            <Button variant="pop" size="lg" className="h-14 flex-1 text-xl" onClick={() => applyRef.current?.({ type: 'next' })}>
+              下一頁
+            </Button>
+          </>
+        }
+      />
+    )
+  }
+  if (game?.phase === 'end') {
+    return (
+      <main className="flex flex-1 flex-col gap-3 py-2">
         <div className="flex flex-1 flex-col items-center justify-center gap-4">
-          <p role="status" className="stamp text-5xl">全部完成</p>
-          <p className="text-lg text-muted-foreground">{game.chains.length} 條傳話都回到出題者手上了</p>
+          <p role="status" className="stamp text-5xl">回顧完了</p>
+          <p className="text-lg text-muted-foreground">{game.chains.length} 條傳話都看完了</p>
         </div>
+        <Button variant="pop" size="lg" className="h-16 w-full text-xl" onClick={() => applyRef.current?.({ type: 'again' })}>
+          再玩一局
+        </Button>
+        <Button variant="outline" size="lg" className="w-full" onClick={() => applyRef.current?.({ type: 'prev' })}>
+          上一頁
+        </Button>
         <Button variant="outline" size="lg" className="w-full" onClick={onClose}>
           關房
         </Button>

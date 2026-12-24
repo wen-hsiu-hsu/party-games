@@ -13,10 +13,10 @@ function repaint(canvas: HTMLCanvasElement | null, drawing: Drawing, box: Box) {
 
 export type Pen = { color: number; size: number; erase: boolean; onStroke: (stroke: Stroke) => void }
 
-/** Without a pen the canvas only shows `drawing`. `className` sizes the frame. */
-type Props = { drawing: Drawing; pen?: Pen; className?: string }
+/** Without a pen the canvas only shows `drawing`. `className` sizes the frame. `label` names a view-only canvas. */
+type Props = { drawing: Drawing; pen?: Pen; className?: string; label?: string }
 
-export default function Canvas({ drawing, pen, className }: Props) {
+export default function Canvas({ drawing, pen, className, label }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const drawingRef = useRef(drawing)
   const box = useRef<Box>({ width: 0, height: 0 })
@@ -102,7 +102,7 @@ export default function Canvas({ drawing, pen, className }: Props) {
     >
       <canvas
         ref={canvasRef}
-        aria-label={pen ? '畫布' : '上一頁'}
+        aria-label={pen ? '畫布' : (label ?? '上一頁')}
         className="block size-full touch-none select-none [-webkit-touch-callout:none]"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}

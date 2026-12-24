@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Drawing } from './drawing'
-import { GRACE_MS, pickWords, reduce, startGame, submitted, taskFor, type Game } from './game'
+import { GRACE_MS, pickWords, reduce, reviewPage, startGame, submitted, taskFor, type Game } from './game'
 import type { Player, PlayerId } from './player'
 
 const id = (i: number) => `${i}`.padStart(16, '0') as PlayerId
@@ -15,6 +15,18 @@ const T0 = 1_000_000
 function running(g: Game) {
   if (g.phase !== 'step') throw new Error(`expected a running game, got ${g.phase}`)
   return g
+}
+
+function reviewing(g: Game) {
+  if (g.phase !== 'review') throw new Error(`expected a review, got ${g.phase}`)
+  return g
+}
+
+/** A game whose every step has been submitted, so it is on chain 0, page 0 of its review. */
+function played(n: number): Game {
+  let g = startGame(players(n), words(n), seconds, T0)
+  for (let step = 0; step < n; step++) g = submitAll(g, T0 + step)
+  return reviewing(g)
 }
 
 function submitAll(g: Game, now: number): Game {
@@ -108,11 +120,93 @@ describe.each([3, 4, 5, 10])('a whole game with %i players', (n) => {
       }
       g = submitAll(g, T0 + step)
     }
-    expect(g.phase).toBe('done')
+    expect(g).toMatchObject({ phase: 'review', chain: 0, page: 0 })
     for (const [i, c] of g.chains.entries()) {
       expect(c.pages.map((page) => page.by)).toEqual(Array.from({ length: n }, (_, s) => id((i + s) % n)))
     }
     expect(reduce(g, { type: 'tick', now: T0 * 2 })).toBe(g)
+    expect(reduce(g, { type: 'submit', by: id(0), step: n - 1, drawing: [], now: T0 })).toBe(g)
+  })
+})
+
+describe('review', () => {
+  const at = (g: Game) => (g.phase === 'review' ? [g.chain, g.page] : g.phase)
+
+  it('starts on the first chain\'s prompt when the last step ends, also when it ends by the clock', () => {
+    expect(at(played(3))).toEqual([0, 0])
+    let g = startGame(players(3), words(3), seconds, T0)
+    for (let step = 0; step < 3; step++) g = reduce(g, { type: 'tick', now: running(g).endsAt + GRACE_MS })
+    expect(at(g)).toEqual([0, 0])
+  })
+
+  it('cannot go back from the first page', () => {
+    const g = played(3)
+    expect(reduce(g, { type: 'prev' })).toBe(g)
+  })
+
+  it('goes forward one page at a time and across to the next chain after the last page', () => {
+    let g = played(3)
+    const seen = [at(g)]
+    for (let i = 0; i < 5; i++) seen.push(at((g = reduce(g, { type: 'next' }))))
+    // A chain has n + 1 = 4 pages: the prompt, then one per step.
+    expect(seen).toEqual([[0, 0], [0, 1], [0, 2], [0, 3], [1, 0], [1, 1]])
+  })
+
+  it('goes back across a chain boundary to the last page of the chain before', () => {
+    let g = played(3)
+    for (let i = 0; i < 4; i++) g = reduce(g, { type: 'next' })
+    expect(at(g)).toEqual([1, 0])
+    g = reduce(g, { type: 'prev' })
+    expect(at(g)).toEqual([0, 3])
+  })
+
+  it('ends after the last page of the last chain, and can come back from the end', () => {
+    let g = played(3)
+    for (let i = 0; i < 3 * 4 - 1; i++) g = reduce(g, { type: 'next' })
+    expect(at(g)).toEqual([2, 3])
+    g = reduce(g, { type: 'next' })
+    expect(g.phase).toBe('end')
+    expect(reduce(g, { type: 'next' })).toBe(g)
+    expect(at(reduce(g, { type: 'prev' }))).toEqual([2, 3])
+  })
+
+  it.each([3, 4, 10])('visits every chain and page exactly once in order with %i players, forwards then backwards', (n) => {
+    let g = played(n)
+    const forward: unknown[] = []
+    while (g.phase === 'review') {
+      forward.push(at(g))
+      g = reduce(g, { type: 'next' })
+    }
+    expect(g.phase).toBe('end')
+    expect(forward).toEqual(Array.from({ length: n * (n + 1) }, (_, i) => [Math.floor(i / (n + 1)), i % (n + 1)]))
+
+    const backward: unknown[] = []
+    for (let i = 0; i < forward.length; i++) {
+      g = reduce(g, { type: 'prev' })
+      backward.push(at(g))
+    }
+    expect(backward).toEqual([...forward].reverse())
+  })
+
+  it('ignores flipping while the steps are still running', () => {
+    const running0 = startGame(players(3), words(3), seconds, T0)
+    expect(reduce(running0, { type: 'next' })).toBe(running0)
+    expect(reduce(running0, { type: 'prev' })).toBe(running0)
+  })
+
+  it('shows what each chain holds: the prompt on page 0, then page k - 1 of the chain', () => {
+    const n = 4
+    const g = played(n)
+    for (const [c, chain] of g.chains.entries()) {
+      expect(reviewPage(g, c, 0)).toEqual({ kind: 'prompt', by: `p${c}`, word: `w${c}` })
+      for (let k = 1; k <= n; k++) {
+        const page = chain.pages[k - 1]
+        // Step s on chain c was made by player (c + s) mod n, and drawn as mark(player, step) by submitAll.
+        const by = (c + k - 1) % n
+        expect(reviewPage(g, c, k)).toEqual({ kind: k % 2 === 1 ? 'draw' : 'guess', by: `p${by}`, drawing: page.drawing })
+        expect(page.drawing).toEqual(mark(by, k - 1))
+      }
+    }
   })
 })
 
