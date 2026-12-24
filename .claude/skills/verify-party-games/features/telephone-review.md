@@ -5,6 +5,7 @@ The review of 你畫我猜傳話 (dev builds only) after the last step. Each cha
 ## Sub-features
 
 - `review.page`: header `第 c / N 條` and `p / M 頁` (M = N+1, or N in 自己出題) (`[data-testid=review-chain]`, `[data-testid=review-page-no]`), one `[data-testid=review-page]` per page shown, a word in `[data-testid=review-word]` or a canvas named like its label (`阿明 畫`, not `上一頁`), `空白` over a blank drawing.
+- `review.first-page-hint`: while a chain shows only its prompt (page 1), a `[role=status]` fills the empty space: players `等待房主公開下一頁`, host `按「下一頁」公開下一張`. It is gone from page 2 on.
 - `review.flip`: host buttons `上一頁` (disabled on chain 1 page 1) and `下一頁`. Next on the last page of a chain starts the next chain at its prompt; previous on a prompt goes to the last page of the chain before. Each flip sends one page (`review`); a flip into another chain, backwards included, sends pages 0…p of that chain.
 - `review.end`: after the last page of the last chain, `回顧完了`. Host: `再玩一局`, `上一頁` (back to the last page of the last chain), `關房`. Players: waiting text and `離開`.
 - `review.again`: `再玩一局` → host lobby with the same roster (`N / 10 人`, same mode, bank and both seconds checked on the same page), players show `已連上主機` and the same list.
