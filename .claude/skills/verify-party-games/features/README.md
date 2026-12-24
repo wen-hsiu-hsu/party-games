@@ -33,3 +33,4 @@ Each file: H1 title, one paragraph, then exactly `Sub-features`, `How to get to 
 - [Charades round](./charades-round.md): setup, countdown, answer/skip, end screen, play again.
 - [Charades custom bank import](./charades-import.md): paste AI JSON, preview, save, select, delete.
 - [Telephone canvas](./telephone-canvas.md): draw, colours, sizes, eraser, undo, clear, frame time.
+- [Telephone room and lobby](./telephone-room.md): nickname, open a room, join by link or code, roster, start gate, reload.

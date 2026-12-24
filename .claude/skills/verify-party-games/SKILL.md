@@ -5,7 +5,7 @@ description: Launch and drive the party-games PWA (Vite + React, routes /charade
 
 # Verify party-games
 
-Mobile party-game PWA. Surface: web UI only, phone-sized. Routes: `/` (home), `/charades` (比手畫腳), `/telephone` (你畫我猜傳話, **dev builds only**: `src/games/registry.ts` drops it from production, so never verify it with `pnpm preview`). No backend, no auth; the only stored state is `localStorage['party-games:custom-banks']`.
+Mobile party-game PWA. Surface: web UI only, phone-sized. Routes: `/` (home), `/charades` (比手畫腳), `/telephone` (你畫我猜傳話, **dev builds only**: `src/games/registry.ts` drops it from production, so never verify it with `pnpm preview`). No backend, no auth; stored state is `localStorage['party-games:custom-banks']` plus telephone's `telephone.playerId` and `telephone.name`; telephone rooms connect peers over public Nostr relays (Trystero), so they need internet access.
 
 Paths below are relative to the repo root. `SK=.claude/skills/verify-party-games`.
 
@@ -45,7 +45,7 @@ Then give each page a phone viewport (one `emulate` call carries all settings):
 - portrait phone: `emulate { pageId, viewport: "390x844x3,mobile,touch" }`
 - landscape phone (charades round): `emulate { pageId, viewport: "844x390x3,mobile,touch,landscape" }`
 
-There is no networked multiplayer on main yet (telephone T3+ in `docs/PLAN-telephone.md`). Until it lands, N contexts means N independent players; when rooms exist, add a `features/telephone-room.md` recipe that joins every context to one room.
+For a networked room (one host, several players), follow [`features/telephone-room.md`](features/telephone-room.md): it joins every context to one room.
 
 ### In-page harness (canvas, pixels, frame time, errors)
 
