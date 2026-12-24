@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react'
+import { cn } from '@/lib/utils'
 import Canvas from './Canvas'
 import type { Drawing } from './drawing'
 import type { ReviewPage } from './game'
@@ -50,7 +51,7 @@ export default function Review({ chain, total, pageCount, page, pages, players, 
       </header>
       <Offline players={players} />
 
-      <ol aria-label="這條傳話" className="flex flex-1 flex-col gap-6">
+      <ol aria-label="這條傳話" className={cn('flex flex-col gap-6', page > 0 && 'flex-1')}>
         {pages.map((p, i) => (
           <li
             key={i}
@@ -71,6 +72,12 @@ export default function Review({ chain, total, pageCount, page, pages, players, 
           </li>
         ))}
       </ol>
+      {/* A chain's first page is only its prompt; without this the rest of the screen looks like something failed to load. */}
+      {page === 0 && (
+        <p role="status" className="flex flex-1 items-center justify-center text-center text-xl font-display font-black text-muted-foreground">
+          {actions ? '按「下一頁」公開下一張' : '等待房主公開下一頁'}
+        </p>
+      )}
 
       {actions && <div className="sticky bottom-0 z-10 flex gap-3 bg-background py-2">{actions}</div>}
     </main>
