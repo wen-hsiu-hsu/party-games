@@ -5,6 +5,7 @@
 //   __fg.show(keepSilent)  unblocks (and ends silence unless keepSilent), fakes visible, dispatches visibilitychange; records the time in sessionStorage
 //   __fg.state()       { marker, pcs, open, firstSendMs, firstRecvMs }: marker survives only while the page is not reloaded
 //   __fg.log()         screen changes since this page load, plus sessionStorage.__fgShowAt (survives a reload)
+//   window.__rx        bytes received over every data channel since this page load (used to see who gets replicas, T9)
 ;(() => {
   if (window.__fg) return
   const rtc = { pcs: [], blocked: false, silent: false, showAt: 0, firstSend: 0, firstRecv: 0 }
@@ -27,6 +28,7 @@
     set(fn) {
       om.set.call(this, fn && function (e) {
         if (rtc.showAt && !rtc.firstRecv) rtc.firstRecv = performance.now()
+        window.__rx = (window.__rx ?? 0) + (e.data?.byteLength ?? e.data?.length ?? 0)
         return fn.call(this, e)
       })
     },

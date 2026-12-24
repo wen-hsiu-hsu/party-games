@@ -3,6 +3,7 @@
 // Then, inside evaluate_script:
 //   __review.shape(k)          points of test shape k (0, 1, 2…): every k has its own bounding box
 //   await __review.drawn(k)    draw shape k on the 畫布 canvas through __verify.draw, return its ink bounding box
+//   __review.ink(canvas)       ink fingerprint of any canvas (size, inked pixels, bounding box, hash), read from a copy
 //   __review.picture()         the small picture above the canvas on a step (canvas 題目 on step 1, 上一頁 later): ink fingerprint, or null
 //   __review.read()            what the review screen shows now: position, and per page its label, word or canvas fingerprint
 //   __review.watch()           from now on log every change of the screen and every button click, with Date.now()
@@ -97,6 +98,6 @@
     return 'watching'
   }
 
-  window.__review = { shape, drawn, picture, read, watch, log: () => ({ clicks, changes }) }
+  window.__review = { shape, drawn, ink, picture, read, watch, log: () => ({ clicks, changes }) }
   return 'review probe installed'
 })()

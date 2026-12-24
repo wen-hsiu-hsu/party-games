@@ -100,6 +100,7 @@ Run cleanup after a failed attempt too, so ports and processes do not pile up.
 | `scripts/harness.js` | `evaluate_script` with `sourcePath` (absolute) and `format: "script"` |
 | `scripts/review-probe.js` | same way, after `harness.js`: reads the telephone review screen (labels, canvas fingerprints), logs every screen change with `Date.now()`; see `features/telephone-review.md` |
 | `scripts/rejoin-probe.js` | `navigate_page` with `initScript` set to its contents, before the app loads: fakes a phone lock and unlock (`__fg.hide/silence/show/state/log`); see `features/telephone-rejoin.md` |
+| `scripts/handover-probe.js` | same way, after `harness.js` and `review-probe.js`: samples the role, term and banner of every page every 100 ms and logs the changes (`__ho.log`), plays test pages (`__ho.play`, `__ho.dense`); see `features/telephone-handover.md` |
 | `scripts/own-prompts-analyze.mjs` | `node` on a run folder with the three review logs of a 自己出題 game; see `features/telephone-own-prompts.md` |
 
 ## Feature map
