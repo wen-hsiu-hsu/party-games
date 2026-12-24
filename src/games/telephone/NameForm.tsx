@@ -26,6 +26,8 @@ export default function NameForm({ initial, onDone, onCancel }: Props) {
       >
         <h1 className="misprint text-4xl font-display font-black">你的暱稱</h1>
         <input
+          id="nickname"
+          name="nickname"
           aria-label="暱稱"
           maxLength={MAX_NAME}
           autoFocus
