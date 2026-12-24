@@ -1,11 +1,25 @@
 import { describe, expect, it } from 'vitest'
 import type { Drawing } from './drawing'
-import { GRACE_MS, pickWords, reduce, reviewPage, startGame, submitted, taskFor, type Game } from './game'
+import {
+  GRACE_MS,
+  pickWords,
+  reduce,
+  reviewPage,
+  slotOf,
+  startGame,
+  startWrite,
+  submitted,
+  taskFor,
+  type Game,
+  type Prompt,
+  type Task,
+} from './game'
 import type { Player, PlayerId } from './player'
 
 const id = (i: number) => `${i}`.padStart(16, '0') as PlayerId
 const players = (n: number): Player[] => Array.from({ length: n }, (_, i) => ({ id: id(i), name: `p${i}` }))
 const words = (n: number) => Array.from({ length: n }, (_, i) => `w${i}`)
+const prompts = (n: number): Prompt[] => words(n).map((word) => ({ kind: 'word', word }))
 const seconds = { draw: 90, guess: 60 }
 // A drawing that says who made it and when, so a test can tell pages apart.
 const mark = (player: number, step: number): Drawing => [{ color: 0, size: 0, erase: false, pts: [player, step] }]
@@ -17,6 +31,13 @@ function running(g: Game) {
   return g
 }
 
+/** What a player does in a step; the write phase has its own tests. */
+function stepTask(g: Game, who: number): Extract<Task, { step: number }> {
+  const task = taskFor(running(g), id(who))
+  if (!task || task.kind === 'write') throw new Error('expected a step task')
+  return task
+}
+
 function reviewing(g: Game) {
   if (g.phase !== 'review') throw new Error(`expected a review, got ${g.phase}`)
   return g
@@ -24,7 +45,7 @@ function reviewing(g: Game) {
 
 /** A game whose every step has been submitted, so it is on chain 0, page 0 of its review. */
 function played(n: number): Game {
-  let g = startGame(players(n), words(n), seconds, T0)
+  let g = startGame(players(n), prompts(n), seconds, T0)
   for (let step = 0; step < n; step++) g = submitAll(g, T0 + step)
   return reviewing(g)
 }
@@ -36,17 +57,17 @@ function submitAll(g: Game, now: number): Game {
 
 describe('startGame', () => {
   it('gives each player their own word and a draw deadline', () => {
-    const g = running(startGame(players(3), words(3), seconds, T0))
+    const g = running(startGame(players(3), prompts(3), seconds, T0))
     expect(g.step).toBe(0)
     expect(g.endsAt).toBe(T0 + 90_000)
     expect(g.chains.map((c) => [c.owner, c.prompt])).toEqual([0, 1, 2].map((i) => [id(i), { kind: 'word', word: `w${i}` }]))
-    expect(taskFor(g, id(1))).toEqual({ step: 0, total: 3, kind: 'draw', show: { kind: 'word', word: 'w1' }, endsAt: T0 + 90_000 })
+    expect(taskFor(g, id(1))).toEqual({ kind: 'draw', step: 0, total: 3, show: { kind: 'word', word: 'w1' }, endsAt: T0 + 90_000 })
   })
 })
 
 describe('submit', () => {
   it('advances to a guess step once everyone is in, without waiting for the deadline', () => {
-    let g = startGame(players(3), words(3), seconds, T0)
+    let g = startGame(players(3), prompts(3), seconds, T0)
     g = reduce(g, { type: 'submit', by: id(0), step: 0, drawing: mark(0, 0), now: T0 + 1 })
     g = reduce(g, { type: 'submit', by: id(1), step: 0, drawing: mark(1, 0), now: T0 + 2 })
     expect(running(g).step).toBe(0)
@@ -59,14 +80,14 @@ describe('submit', () => {
   })
 
   it('counts a second submit once and keeps the first page', () => {
-    let g = startGame(players(3), words(3), seconds, T0)
+    let g = startGame(players(3), prompts(3), seconds, T0)
     g = reduce(g, { type: 'submit', by: id(0), step: 0, drawing: mark(0, 0), now: T0 })
     const again = reduce(g, { type: 'submit', by: id(0), step: 0, drawing: mark(9, 9), now: T0 })
     expect(again).toBe(g)
   })
 
   it('ignores a submit for another step', () => {
-    let g = submitAll(startGame(players(3), words(3), seconds, T0), T0)
+    let g = submitAll(startGame(players(3), prompts(3), seconds, T0), T0)
     expect(running(g).step).toBe(1)
     const late = reduce(g, { type: 'submit', by: id(0), step: 0, drawing: mark(0, 0), now: T0 })
     expect(late).toBe(g)
@@ -75,14 +96,14 @@ describe('submit', () => {
   })
 
   it('ignores a player who is not in the game', () => {
-    const g = startGame(players(3), words(3), seconds, T0)
+    const g = startGame(players(3), prompts(3), seconds, T0)
     expect(reduce(g, { type: 'submit', by: id(7), step: 0, drawing: [], now: T0 })).toBe(g)
   })
 })
 
 describe('tick', () => {
   it('waits out the grace period after the deadline, then fills blanks for whoever is missing', () => {
-    let g = startGame(players(3), words(3), seconds, T0)
+    let g = startGame(players(3), prompts(3), seconds, T0)
     g = reduce(g, { type: 'submit', by: id(1), step: 0, drawing: mark(1, 0), now: T0 })
     const deadline = running(g).endsAt
     expect(reduce(g, { type: 'tick', now: deadline + GRACE_MS - 1 })).toBe(g)
@@ -97,20 +118,20 @@ describe('tick', () => {
   })
 
   it('shows the next player a blank page as a blank drawing', () => {
-    let g = startGame(players(3), words(3), seconds, T0)
+    let g = startGame(players(3), prompts(3), seconds, T0)
     g = reduce(g, { type: 'tick', now: T0 + 90_000 + GRACE_MS })
-    expect(taskFor(running(g), id(1))?.show).toEqual({ kind: 'drawing', drawing: [] })
+    expect(stepTask(g, 1).show).toEqual({ kind: 'drawing', drawing: [] })
   })
 })
 
 describe.each([3, 4, 5, 10])('a whole game with %i players', (n) => {
   it('shows each player the page the previous holder made, and ends after n steps', () => {
-    let g = startGame(players(n), words(n), seconds, T0)
+    let g = startGame(players(n), prompts(n), seconds, T0)
     for (let step = 0; step < n; step++) {
       const r = running(g)
       expect(r.step).toBe(step)
       for (let p = 0; p < n; p++) {
-        const task = taskFor(r, id(p))!
+        const task = stepTask(r, p)
         expect(task.kind).toBe(step % 2 === 0 ? 'draw' : 'guess')
         // Player p holds chain (p − step) mod n, which player p − 1 held the step before.
         const chain = (((p - step) % n) + n) % n
@@ -121,7 +142,7 @@ describe.each([3, 4, 5, 10])('a whole game with %i players', (n) => {
       g = submitAll(g, T0 + step)
     }
     expect(g).toMatchObject({ phase: 'review', chain: 0, page: 0 })
-    for (const [i, c] of g.chains.entries()) {
+    for (const [i, c] of reviewing(g).chains.entries()) {
       expect(c.pages.map((page) => page.by)).toEqual(Array.from({ length: n }, (_, s) => id((i + s) % n)))
     }
     expect(reduce(g, { type: 'tick', now: T0 * 2 })).toBe(g)
@@ -134,7 +155,7 @@ describe('review', () => {
 
   it('starts on the first chain\'s prompt when the last step ends, also when it ends by the clock', () => {
     expect(at(played(3))).toEqual([0, 0])
-    let g = startGame(players(3), words(3), seconds, T0)
+    let g = startGame(players(3), prompts(3), seconds, T0)
     for (let step = 0; step < 3; step++) g = reduce(g, { type: 'tick', now: running(g).endsAt + GRACE_MS })
     expect(at(g)).toEqual([0, 0])
   })
@@ -189,16 +210,16 @@ describe('review', () => {
   })
 
   it('ignores flipping while the steps are still running', () => {
-    const running0 = startGame(players(3), words(3), seconds, T0)
+    const running0 = startGame(players(3), prompts(3), seconds, T0)
     expect(reduce(running0, { type: 'next' })).toBe(running0)
     expect(reduce(running0, { type: 'prev' })).toBe(running0)
   })
 
   it('shows what each chain holds: the prompt on page 0, then page k - 1 of the chain', () => {
     const n = 4
-    const g = played(n)
+    const g = reviewing(played(n))
     for (const [c, chain] of g.chains.entries()) {
-      expect(reviewPage(g, c, 0)).toEqual({ kind: 'prompt', by: `p${c}`, word: `w${c}` })
+      expect(reviewPage(g, c, 0)).toEqual({ kind: 'prompt', by: `p${c}`, prompt: { kind: 'word', word: `w${c}` } })
       for (let k = 1; k <= n; k++) {
         const page = chain.pages[k - 1]
         // Step s on chain c was made by player (c + s) mod n, and drawn as mark(player, step) by submitAll.
@@ -206,6 +227,161 @@ describe('review', () => {
         expect(reviewPage(g, c, k)).toEqual({ kind: k % 2 === 1 ? 'draw' : 'guess', by: `p${by}`, drawing: page.drawing })
         expect(page.drawing).toEqual(mark(by, k - 1))
       }
+    }
+  })
+})
+
+/** The prompt player `i` writes in the write phase; step -1 never collides with a step's `mark`. */
+const written = (i: number): Drawing => mark(i, -1)
+const hand = (drawing: Drawing): Prompt => ({ kind: 'hand', drawing })
+
+function writing(g: Game) {
+  if (g.phase !== 'write') throw new Error(`expected the write phase, got ${g.phase}`)
+  return g
+}
+
+function writeAll(g: Game, now: number): Game {
+  const w = writing(g)
+  return w.players.reduce<Game>((acc, p, i) => reduce(acc, { type: 'submit', by: p.id, step: 'write', drawing: written(i), now }), w)
+}
+
+describe('write phase', () => {
+  it('starts with nobody in and a deadline as long as a guess step', () => {
+    const g = writing(startWrite(players(3), seconds, T0))
+    expect(g.endsAt).toBe(T0 + 60_000)
+    expect(g.written).toEqual([null, null, null])
+    expect(submitted(g)).toEqual([])
+    expect(slotOf(g)).toBe('write')
+  })
+
+  it('asks every player to write, with the time left and how many are playing', () => {
+    const g = writing(startWrite(players(4), seconds, T0))
+    for (let p = 0; p < 4; p++) expect(taskFor(g, id(p))).toEqual({ kind: 'write', total: 4, endsAt: T0 + 60_000 })
+    expect(taskFor(g, id(9))).toBeNull()
+  })
+
+  it('keeps each prompt and says who is in', () => {
+    let g = startWrite(players(3), seconds, T0)
+    g = reduce(g, { type: 'submit', by: id(2), step: 'write', drawing: written(2), now: T0 + 1 })
+    g = reduce(g, { type: 'submit', by: id(0), step: 'write', drawing: written(0), now: T0 + 2 })
+    expect(writing(g).written).toEqual([written(0), null, written(2)])
+    expect(submitted(writing(g))).toEqual([id(0), id(2)])
+  })
+
+  it('counts a second submit once and keeps the first prompt', () => {
+    let g = startWrite(players(3), seconds, T0)
+    g = reduce(g, { type: 'submit', by: id(0), step: 'write', drawing: written(0), now: T0 })
+    expect(reduce(g, { type: 'submit', by: id(0), step: 'write', drawing: mark(9, 9), now: T0 + 5 })).toBe(g)
+  })
+
+  it('keeps a prompt that is blank on purpose and does not let it be written over', () => {
+    let g = startWrite(players(3), seconds, T0)
+    g = reduce(g, { type: 'submit', by: id(1), step: 'write', drawing: [], now: T0 })
+    expect(writing(g).written[1]).toEqual([])
+    expect(reduce(g, { type: 'submit', by: id(1), step: 'write', drawing: written(1), now: T0 })).toBe(g)
+  })
+
+  it('ignores a submit for a step while players are still writing, and a player who is not in the game', () => {
+    const g = startWrite(players(3), seconds, T0)
+    expect(reduce(g, { type: 'submit', by: id(0), step: 0, drawing: mark(0, 0), now: T0 })).toBe(g)
+    expect(reduce(g, { type: 'submit', by: id(7), step: 'write', drawing: [], now: T0 })).toBe(g)
+  })
+
+  it('ignores a late write submit once step 0 has started', () => {
+    const g = writeAll(startWrite(players(3), seconds, T0), T0)
+    expect(running(g).step).toBe(0)
+    expect(reduce(g, { type: 'submit', by: id(0), step: 'write', drawing: mark(9, 9), now: T0 + 1 })).toBe(g)
+    // Step 0 itself still takes its own submits.
+    expect(submitted(running(reduce(g, { type: 'submit', by: id(0), step: 0, drawing: mark(0, 0), now: T0 + 1 })))).toEqual([id(0)])
+  })
+
+  it('ignores flipping while players are writing', () => {
+    const g = startWrite(players(3), seconds, T0)
+    expect(reduce(g, { type: 'next' })).toBe(g)
+    expect(reduce(g, { type: 'prev' })).toBe(g)
+  })
+
+  it('starts step 0 as soon as everyone is in, without waiting for the deadline', () => {
+    let g = startWrite(players(3), seconds, T0)
+    g = reduce(g, { type: 'submit', by: id(0), step: 'write', drawing: written(0), now: T0 + 1 })
+    g = reduce(g, { type: 'submit', by: id(1), step: 'write', drawing: written(1), now: T0 + 2 })
+    expect(g.phase).toBe('write')
+    g = reduce(g, { type: 'submit', by: id(2), step: 'write', drawing: written(2), now: T0 + 3 })
+    const r = running(g)
+    expect(r.step).toBe(0)
+    expect(r.endsAt).toBe(T0 + 3 + 90_000)
+    expect(submitted(r)).toEqual([])
+  })
+
+  it('waits out the grace period after the deadline, then writes a blank prompt for whoever is missing', () => {
+    let g = startWrite(players(3), seconds, T0)
+    g = reduce(g, { type: 'submit', by: id(1), step: 'write', drawing: written(1), now: T0 })
+    const deadline = writing(g).endsAt
+    expect(reduce(g, { type: 'tick', now: deadline + GRACE_MS - 1 })).toBe(g)
+    const r = running(reduce(g, { type: 'tick', now: deadline + GRACE_MS }))
+    expect(r.step).toBe(0)
+    expect(r.chains.map((c) => c.prompt)).toEqual([hand([]), hand(written(1)), hand([])])
+  })
+
+  it('plays on to the review when a player writes nothing, and that chain starts from a blank prompt', () => {
+    let g = startWrite(players(3), seconds, T0)
+    for (const i of [0, 1]) g = reduce(g, { type: 'submit', by: id(i), step: 'write', drawing: written(i), now: T0 })
+    g = reduce(g, { type: 'tick', now: writing(g).endsAt + GRACE_MS })
+    // The silent player holds their own chain at step 0 and is shown a blank picture.
+    expect(stepTask(g, 2).show).toEqual({ kind: 'drawing', drawing: [] })
+    for (let step = 0; step < 3; step++) g = submitAll(g, T0 + step)
+    const done = reviewing(g)
+    expect(reviewPage(done, 2, 0)).toEqual({ kind: 'prompt', by: 'p2', prompt: hand([]) })
+    expect(reviewPage(done, 0, 0)).toEqual({ kind: 'prompt', by: 'p0', prompt: hand(written(0)) })
+    expect(done.chains[2].pages).toHaveLength(3)
+  })
+
+  it('has a blank prompt for everyone when nobody writes, and still plays', () => {
+    let g = startWrite(players(3), seconds, T0)
+    g = reduce(g, { type: 'tick', now: writing(g).endsAt + GRACE_MS })
+    expect(running(g).chains.map((c) => c.prompt)).toEqual([hand([]), hand([]), hand([])])
+    for (let step = 0; step < 3; step++) g = submitAll(g, T0 + step)
+    expect(g.phase).toBe('review')
+  })
+
+  it.each([3, 5])('leaves into the game bank mode would start with the same prompts, %i players', (n) => {
+    const drawings = Array.from({ length: n }, (_, i) => written(i))
+    const bank = startGame(players(n), drawings.map(hand), seconds, T0 + 7)
+    expect(writeAll(startWrite(players(n), seconds, T0), T0 + 7)).toEqual(bank)
+    // By the clock: nobody wrote, then compared with bank mode started on blank prompts at the same moment.
+    const quiet = startWrite(players(n), seconds, T0)
+    const at = writing(quiet).endsAt + GRACE_MS
+    expect(reduce(quiet, { type: 'tick', now: at })).toEqual(startGame(players(n), drawings.map(() => hand([])), seconds, at))
+  })
+})
+
+describe.each([3, 5])('a whole self-prompt game with %i players', (n) => {
+  it('shows each player what they wrote, then what the previous holder made, and ends after n steps', () => {
+    let g = startWrite(players(n), seconds, T0)
+    for (let p = 0; p < n; p++) {
+      expect(taskFor(writing(g), id(p))).toEqual({ kind: 'write', total: n, endsAt: T0 + 60_000 })
+      g = reduce(g, { type: 'submit', by: id(p), step: 'write', drawing: written(p), now: T0 + p })
+      if (p < n - 1) expect(submitted(writing(g))).toHaveLength(p + 1)
+    }
+    for (let step = 0; step < n; step++) {
+      const r = running(g)
+      expect(r.step).toBe(step)
+      for (let p = 0; p < n; p++) {
+        const task = stepTask(r, p)
+        expect(task.kind).toBe(step % 2 === 0 ? 'draw' : 'guess')
+        // Player p holds chain (p − step) mod n. Step 0 shows what that chain's owner wrote; later steps what player p − 1 made.
+        const chain = (((p - step) % n) + n) % n
+        expect(task.show).toEqual({
+          kind: 'drawing',
+          drawing: step === 0 ? written(chain) : mark((p - 1 + n) % n, step - 1),
+        })
+      }
+      g = submitAll(g, T0 + step)
+    }
+    const done = reviewing(g)
+    for (let c = 0; c < n; c++) {
+      expect(reviewPage(done, c, 0)).toEqual({ kind: 'prompt', by: `p${c}`, prompt: hand(written(c)) })
+      expect(done.chains[c].pages.map((page) => page.by)).toEqual(Array.from({ length: n }, (_, s) => id((c + s) % n)))
     }
   })
 })

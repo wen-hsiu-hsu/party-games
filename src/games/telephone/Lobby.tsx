@@ -8,18 +8,21 @@ import {
   pickWords,
   reduce,
   reviewPage,
+  slotOf,
   startGame,
+  startWrite,
   submitted,
   taskFor,
   type Game,
   type GameEvent,
+  type Prompt,
 } from './game'
 import { joinNet } from './net'
 import { addHello, MAX_PLAYERS, MIN_PLAYERS, newRoster, removePeer, type Player, type PlayerId, type Roster } from './player'
 import type { Msg } from './protocol'
 import { randomRoomCode } from './roomCode'
 import Review from './Review'
-import Setup from './Setup'
+import Setup, { type Mode } from './Setup'
 import Step from './Step'
 
 /** Starting and starting over are events like any other, so one function applies every change to the game and tells the players. */
@@ -38,6 +41,7 @@ export default function Lobby({ self, online, onClose }: Props) {
   const [players, setPlayers] = useState<readonly Player[]>([self])
   const [setup, setSetup] = useState(false)
   const [banks] = useState(() => [...builtinBanks, ...loadCustomBanks()])
+  const [mode, setMode] = useState<Mode>('bank')
   const [bankId, setBankId] = useState(banks[0].id)
   const [seconds, setSeconds] = useState(DEFAULT_SECONDS)
   const [game, setGame] = useState<Game | null>(null)
@@ -71,7 +75,7 @@ export default function Lobby({ self, online, onClose }: Props) {
       for (const [peer, owner] of roster.peers) if (owner === id) net.send(msg, peer)
     }
     const sendTask = (g: Game, id: PlayerId, now: number) => {
-      const task = g.phase === 'step' ? taskFor(g, id) : null
+      const task = g.phase === 'step' || g.phase === 'write' ? taskFor(g, id) : null
       if (!task) return
       const { endsAt, ...rest } = task
       toPlayer(id, { type: 'task', term: 0, ...rest, remainingMs: Math.max(0, endsAt - now) })
@@ -100,11 +104,12 @@ export default function Lobby({ self, online, onClose }: Props) {
       gameRef.current = next
       setGame(next)
       const now = Date.now()
+      const was = prev?.phase === 'write' || prev?.phase === 'step' ? slotOf(prev) : null
       if (next.phase === 'end') net.send({ type: 'end', term: 0 })
       // Within a chain only the new page is news. A different chain, backwards included, has to be shown from its prompt.
       else if (next.phase === 'review') sendReview(next, prev?.phase === 'review' && prev.chain === next.chain ? next.page : 0)
-      else if (prev?.phase !== 'step' || prev.step !== next.step) for (const p of next.players) sendTask(next, p.id, now)
-      else net.send({ type: 'progress', term: 0, step: next.step, submitted: submitted(next) })
+      else if (was !== slotOf(next)) for (const p of next.players) sendTask(next, p.id, now)
+      else net.send({ type: 'progress', term: 0, step: slotOf(next), submitted: submitted(next) })
     }
     applyRef.current = apply
     const ticker = setInterval(() => apply({ type: 'tick', now: Date.now() }), TICK_MS)
@@ -152,17 +157,25 @@ export default function Lobby({ self, online, onClose }: Props) {
     }
   }, [code, online, self.id, self.name])
 
+  // 自己出題 starts with everyone writing; the bank starts with every player holding a word.
+  const begin = (now: number): Game => {
+    const list = [...players]
+    if (mode === 'own') return startWrite(list, seconds, now)
+    const words = pickWords(banks.find((b) => b.id === bankId)!.words, list.length)
+    return startGame(list, words.map((word): Prompt => ({ kind: 'word', word })), seconds, now)
+  }
+
   const url = `${location.origin}/telephone?room=${code}`
   const qr = useMemo(() => renderSVG(url, { ecc: 'M', border: 2 }), [url])
 
-  if (game?.phase === 'step') {
+  if (game?.phase === 'write' || game?.phase === 'step') {
     const task = taskFor(game, self.id)!
     return (
       <Step
-        key={task.step}
+        key={slotOf(task)}
         task={task}
         submitted={submitted(game).length}
-        onSubmit={(drawing) => applyRef.current?.({ type: 'submit', by: self.id, step: task.step, drawing, now: Date.now() })}
+        onSubmit={(drawing) => applyRef.current?.({ type: 'submit', by: self.id, step: slotOf(task), drawing, now: Date.now() })}
       />
     )
   }
@@ -216,16 +229,15 @@ export default function Lobby({ self, online, onClose }: Props) {
     return (
       <Setup
         banks={banks}
+        mode={mode}
         bankId={bankId}
         seconds={seconds}
         players={online ? players.length : 0}
+        onMode={setMode}
         onBank={setBankId}
         onSeconds={setSeconds}
         onBack={() => setSetup(false)}
-        onStart={() => {
-          const words = banks.find((b) => b.id === bankId)!.words
-          applyRef.current?.({ type: 'start', game: startGame([...players], pickWords(words, players.length), seconds, Date.now()) })
-        }}
+        onStart={() => applyRef.current?.({ type: 'start', game: begin(Date.now()) })}
       />
     )
   }

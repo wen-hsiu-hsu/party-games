@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import Canvas from './Canvas'
+import type { Drawing } from './drawing'
 import type { ReviewPage } from './game'
 
 type Props = {
@@ -14,6 +15,15 @@ type Props = {
 }
 
 const label = (p: ReviewPage) => (p.kind === 'prompt' ? `出題 · ${p.by}` : `${p.by} ${p.kind === 'draw' ? '畫' : '猜'}`)
+
+function Picture({ drawing, label }: { drawing: Drawing; label: string }) {
+  return (
+    <div className="relative">
+      <Canvas drawing={drawing} label={label} className="max-w-[calc(50dvh*3/4)]" />
+      {drawing.length === 0 && <p className="absolute inset-0 flex items-center justify-center text-muted-foreground">空白</p>}
+    </div>
+  )
+}
 
 /** One chain, from its prompt to the page the host is on. The same view on the host and on every player. */
 export default function Review({ chain, total, page, pages, actions }: Props) {
@@ -42,17 +52,14 @@ export default function Review({ chain, total, page, pages, actions }: Props) {
             className="flex scroll-mb-28 flex-col gap-2"
           >
             <p className="text-lg font-display font-black">{label(p)}</p>
-            {p.kind === 'prompt' ? (
+            {p.kind !== 'prompt' ? (
+              <Picture drawing={p.drawing} label={label(p)} />
+            ) : p.prompt.kind === 'word' ? (
               <p data-testid="review-word" className="misprint text-5xl font-display font-black break-words">
-                {p.word}
+                {p.prompt.word}
               </p>
             ) : (
-              <div className="relative">
-                <Canvas drawing={p.drawing} label={label(p)} className="max-w-[calc(50dvh*3/4)]" />
-                {p.drawing.length === 0 && (
-                  <p className="absolute inset-0 flex items-center justify-center text-muted-foreground">空白</p>
-                )}
-              </div>
+              <Picture drawing={p.prompt.drawing} label={label(p)} />
             )}
           </li>
         ))}

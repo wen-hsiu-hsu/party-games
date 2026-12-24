@@ -4,7 +4,7 @@ import type { ReviewMsg } from './protocol'
 import { foldReview, type ReviewView } from './reviewView'
 
 const page = (n: number): ReviewPage =>
-  n === 0 ? { kind: 'prompt', by: 'a', word: 'w' } : { kind: n % 2 === 1 ? 'draw' : 'guess', by: 'b', drawing: [{ color: 0, size: 0, erase: false, pts: [n, n] }] }
+  n === 0 ? { kind: 'prompt', by: 'a', prompt: { kind: 'word', word: 'w' } } : { kind: n % 2 === 1 ? 'draw' : 'guess', by: 'b', drawing: [{ color: 0, size: 0, erase: false, pts: [n, n] }] }
 const msg = (chain: number, n: number): ReviewMsg => ({ type: 'review', term: 0, chain, page: n, total: 3, content: page(n) })
 const shown = (v: ReviewView) => [...v.pages.keys()]
 
