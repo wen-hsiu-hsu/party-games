@@ -6,7 +6,7 @@ import CanvasSandbox from './CanvasSandbox'
 import Join from './Join'
 import Lobby from './Lobby'
 import NameForm from './NameForm'
-import { loadName } from './player'
+import { getPlayerId, loadName, type Player } from './player'
 import { parseRoomCode } from './roomCode'
 
 function subscribeOnline(onChange: () => void) {
@@ -27,6 +27,7 @@ export default function Telephone() {
   const [params, setParams] = useSearchParams()
   const [view, setView] = useState<View>('menu')
   const [name, setName] = useState(loadName)
+  const [id] = useState(getPlayerId)
   const [editing, setEditing] = useState(false)
 
   // Everything past this point needs a nickname, a player arriving by QR included. A saved one skips the form, so a reload never asks again.
@@ -43,10 +44,12 @@ export default function Telephone() {
     )
   }
 
+  const self: Player = { id, name }
+
   // The URL is the source of truth for a player, so a reload or a scanned QR lands in the same room.
   const room = parseRoomCode(params.get('room') ?? '')
-  if (room) return <Join code={room} online={online} onLeave={() => setParams({}, { replace: true })} />
-  if (view === 'host') return <Lobby online={online} onClose={() => setView('menu')} />
+  if (room) return <Join self={self} code={room} online={online} onLeave={() => setParams({}, { replace: true })} />
+  if (view === 'host') return <Lobby self={self} online={online} onClose={() => setView('menu')} />
   if (view === 'canvas') return <CanvasSandbox />
 
   return (

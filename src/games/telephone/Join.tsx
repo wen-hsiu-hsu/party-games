@@ -1,44 +1,63 @@
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { joinNet } from './net'
+import type { Player } from './player'
 import { pickHost } from './protocol'
 import type { RoomCode } from './roomCode'
 
 const SLOW_MS = 15_000
 
+function without<T>(map: ReadonlyMap<string, T>, key: string): Map<string, T> {
+  const next = new Map(map)
+  next.delete(key)
+  return next
+}
+
 type Props = {
+  self: Player
   code: RoomCode
   online: boolean
   onLeave: () => void
 }
 
-export default function Join({ code, online, onLeave }: Props) {
+export default function Join({ self, code, online, onLeave }: Props) {
   // Peers that announced themselves as host, by peer id. The host to follow is derived, not stored.
   const [hosts, setHosts] = useState<ReadonlyMap<string, number>>(new Map())
+  // What each peer last told us about the lobby. Only the followed host's entry is shown.
+  const [lobbies, setLobbies] = useState<ReadonlyMap<string, readonly Player[] | 'full'>>(new Map())
   const [slow, setSlow] = useState(false)
 
   useEffect(() => {
     if (!online) return
     const net = joinNet(code)
-    net.onMessage((msg, from) => setHosts((prev) => new Map(prev).set(from, msg.openedAt)))
+    net.onMessage((msg, from) => {
+      if (msg.type === 'host') {
+        setHosts((prev) => new Map(prev).set(from, msg.openedAt))
+        net.send({ type: 'hello', playerId: self.id, name: self.name }, from)
+      } else if (msg.type === 'roster') {
+        // Once turned away, stay turned away: the roster broadcast after someone else joins does not include us.
+        setLobbies((prev) => (prev.get(from) === 'full' ? prev : new Map(prev).set(from, msg.players)))
+      } else if (msg.type === 'full') {
+        setLobbies((prev) => new Map(prev).set(from, 'full'))
+      }
+    })
     net.onPeer((e) => {
       if (e.kind !== 'leave') return
-      setHosts((prev) => {
-        const next = new Map(prev)
-        next.delete(e.peer)
-        return next
-      })
+      setHosts((prev) => without(prev, e.peer))
+      setLobbies((prev) => without(prev, e.peer))
     })
     const timer = setTimeout(() => setSlow(true), SLOW_MS)
     return () => {
       clearTimeout(timer)
       net.leave()
       setHosts(new Map())
+      setLobbies(new Map())
       setSlow(false)
     }
-  }, [code, online])
+  }, [code, online, self.id, self.name])
 
-  const connected = pickHost(hosts) !== null
+  const host = pickHost(hosts)
+  const lobby = host === null ? undefined : lobbies.get(host)
 
   return (
     <main className="flex flex-1 flex-col gap-6 py-2">
@@ -53,10 +72,29 @@ export default function Join({ code, online, onLeave }: Props) {
           <p role="status" className="stamp text-lg text-destructive">
             需要網路連線
           </p>
-        ) : connected ? (
-          <p role="status" className="stamp text-2xl">
-            已連上主機
+        ) : lobby === 'full' ? (
+          <p role="status" className="stamp text-2xl text-destructive">
+            房間已滿
           </p>
+        ) : host !== null ? (
+          <>
+            <p role="status" className="stamp text-2xl">
+              已連上主機
+            </p>
+            {lobby && (
+              <ul aria-label="玩家名單" className="flex w-full flex-col gap-2">
+                {lobby.map((p, i) => (
+                  <li key={p.id} className="flex items-center gap-2 text-xl font-display font-black">
+                    <span data-testid="roster-name" className="min-w-0 truncate">
+                      {p.name}
+                    </span>
+                    {p.id === self.id && <span className="shrink-0">（你）</span>}
+                    {i === 0 && <span className="stamp shrink-0 text-sm">主機</span>}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
         ) : (
           <>
             <p role="status" className="text-2xl font-display font-black">
