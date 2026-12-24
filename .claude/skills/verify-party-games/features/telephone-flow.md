@@ -4,7 +4,7 @@ One round of 你畫我猜傳話 in word-bank mode (dev builds only). The host pi
 
 ## Sub-features
 
-- `flow.setup`: host `開始` in the lobby → 設定 page: radio 出題方式 (`題庫` default, `自己出題`: see [telephone-own-prompts.md](telephone-own-prompts.md)), radio 題庫 (banks with fewer words than players are disabled), radio 每一步的時間 (`畫 60 秒 猜 30 秒`, `畫 90 秒 猜 60 秒` default, `畫 120 秒 猜 90 秒`), button `N 人開始`, `回大廳`.
+- `flow.setup`: the host's lobby page (開房) holds the settings under the code, QR and roster (region `設定`): radio 出題方式 (`題庫` default, `自己出題`: see [telephone-own-prompts.md](telephone-own-prompts.md)), radio 題庫 (banks with fewer words than players are disabled), radio 畫的時間 (`60 秒`, `90 秒` default, `120 秒`, input name `draw`) and radio 猜的時間 (`30 秒`, `60 秒` default, `90 秒`, input name `guess`), chosen independently; sticky button `還差 N 人` (disabled) / `N 人開始`, and `關房`.
 - `flow.step`: header `第 s / N 步 · 畫|猜`, `role=timer` seconds, a line at the top and the bottom draining over the time left. Step 1 shows `畫出這個` and the word (`[data-testid=prompt-word]`); later steps show the page before as canvas `上一頁` (`空白` over it when blank). In 自己出題 step 1 shows the previous player's handwriting as canvas `題目` instead of the word, and the header says `第 s / N−1 步`.
 - `flow.submit`: `送出` → `已送出` stamp and `等其他人… k / N`.
 - `flow.timeout`: a player who does nothing submits what is on the canvas (blank) at the deadline.
@@ -13,13 +13,13 @@ One round of 你畫我猜傳話 in word-bank mode (dev builds only). The host pi
 
 ## How to get to it (user POV)
 
-- Host opens a room ([telephone-room.md](telephone-room.md)), waits for 3+ players, `開始` → choose → `N 人開始`.
+- Host opens a room ([telephone-room.md](telephone-room.md)), waits for 3+ players, chooses on the same page → `N 人開始`.
 
 ## Driving it with chrome-devtools MCP
 
 Preconditions: three contexts `t-a` (host), `t-b`, `t-c` in one room with the lobby showing `3 / 10 人` (see telephone-room.md; setting `localStorage['telephone.name']` before loading skips the name form when that is not under test). Harness installed on every page after the game starts.
 
-- **Start**: host `click` `開始`, snapshot shows 設定; keep the default time to prove a 90 s draw countdown, or pick `畫 60 秒` for a faster run; `click` `3 人開始`. Read `[data-testid=prompt-word]` on each page: three different words.
+- **Start**: on the host's lobby page keep the default time to prove a 90 s draw countdown, or pick 畫 `60 秒` for a faster run (radios are `sr-only`: click the label in `evaluate_script`, e.g. `[...document.querySelectorAll('input[name=draw]')].find(i => i.parentElement.textContent.trim() === '60 秒').parentElement.click()`); `click` `3 人開始`. Read `[data-testid=prompt-word]` on each page: three different words.
 - **Timeline**: on each page install a sampler, `setInterval` 50 ms pushing `[Date.now(), main.innerText.split('\n')[0]]` into `window.__log` on change. It gives the exact time every step began on every phone.
 - **Draw and submit**: `__verify.draw(...)` with a distinct shape per player (horizontal, vertical, square…), then `click` `送出` from a fresh snapshot. Expect `等其他人… k / 3`.
 - **Timeout**: leave one player untouched. The next step must start at the deadline (host start + draw seconds), not 3 s later; 3 s later would mean the host filled the page, not the phone.

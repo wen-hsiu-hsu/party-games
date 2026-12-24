@@ -5,7 +5,7 @@ What happens when the host of a 你畫我猜傳話 room goes quiet (dev builds o
 ## Sub-features
 
 - `handover.banner`: every other page shows `主機離線，換人接手中` from about 0.1 to 0.5 s after the host leaves cleanly (a closed tab; a silent host needs the 4 s), and it clears when the new host's first message arrives.
-- `handover.lobby`: the next player in the roster becomes host in the lobby (`開始` and `關房` appear), the roster stays the same minus the leaver.
+- `handover.lobby`: the next player in the roster becomes host in the lobby (the settings, `N 人開始` and `關房` appear), the roster stays the same minus the leaver.
 - `handover.step`: mid step, the new host gives every player the task again (a player who had not submitted gets a fresh canvas, one who had sees `已送出`); pages submitted into the void are re-sent and counted; the step ends when everyone is in, not at the old deadline.
 - `handover.review`: the new host keeps the review position, every player shows the same page and the same earlier pages of the chain, and the flipping goes on to `回顧完了`. Pages of the leaver stay as they were (blank where it never submitted).
 - `handover.return`: the old host returning (reload or `__fg.show()`) is a player in its old seat and shows the current screen; it is never given the host role back.
