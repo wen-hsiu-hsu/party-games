@@ -194,7 +194,7 @@ describe('game messages', () => {
   })
 
   it('accepts a task that shows a word or a drawing', () => {
-    const base = { type: 'task', term: 0, step: 1, total: 3, kind: 'guess', remainingMs: 59_000 }
+    const base = { type: 'task', term: 0, step: 1, total: 3, players: 3, kind: 'guess', remainingMs: 59_000 }
     expect(parseMsg({ ...base, show: { kind: 'drawing', drawing: [stroke] } })).toEqual({
       ...base,
       show: { kind: 'drawing', drawing: [stroke] },
@@ -213,37 +213,101 @@ describe('game messages', () => {
     })
   })
 
-  const task = { type: 'task', term: 0, step: 0, total: 3, kind: 'draw', remainingMs: 1, show: { kind: 'word', word: 'a' } }
+  it('accepts the write phase as the slot of a submit and of progress', () => {
+    expect(parseMsg({ type: 'submit', step: 'write', drawing: [stroke] })).toEqual({ type: 'submit', step: 'write', drawing: [stroke] })
+    expect(parseMsg({ type: 'submit', step: 'write', drawing: [] })).toEqual({ type: 'submit', step: 'write', drawing: [] })
+    expect(parseMsg({ type: 'progress', term: 0, step: 'write', submitted: [pid(1)] })).toEqual({
+      type: 'progress',
+      term: 0,
+      step: 'write',
+      submitted: [pid(1)],
+    })
+  })
+
+  it('accepts a write task, which has no step and nothing to show', () => {
+    const write = { type: 'task', term: 0, kind: 'write', players: 3, remainingMs: 60_000 }
+    expect(parseMsg(write)).toEqual(write)
+  })
+
+  it('drops a step, a total and a show from a write task', () => {
+    const write = { type: 'task', term: 0, kind: 'write', players: 3, remainingMs: 60_000 }
+    expect(parseMsg({ ...write, step: 0, total: 2, show: { kind: 'word', word: 'a' } })).toEqual(write)
+  })
+
+  it('accepts a task of a game with one step fewer than players, as hand-written prompts make', () => {
+    const last = { type: 'task', term: 0, step: 1, total: 2, players: 3, kind: 'guess', remainingMs: 1, show: { kind: 'drawing', drawing: [] } }
+    expect(parseMsg(last)).toEqual(last)
+  })
+
+  const task = { type: 'task', term: 0, step: 0, total: 3, players: 3, kind: 'draw', remainingMs: 1, show: { kind: 'word', word: 'a' } }
+  const writeTask = { type: 'task', term: 0, kind: 'write', players: 3, remainingMs: 60_000 }
   it.each([
     ['a submit without a drawing', { type: 'submit', step: 0 }],
     ['a submit with a bad stroke', { type: 'submit', step: 0, drawing: [{ ...stroke, color: 99 }] }],
     ['a submit with a negative step', { type: 'submit', step: -1, drawing: [] }],
-    ['a task with an unknown kind', { ...task, kind: 'write' }],
+    ['a task with an unknown kind', { ...task, kind: 'video' }],
     ['a task past the last step', { ...task, step: 3 }],
+    ['a task past the last step of a shorter game', { ...task, total: 2, step: 2 }],
+    ['a task with more steps than players', { ...task, total: 4 }],
+    ['a task without a total', { ...task, total: undefined }],
+    ['a task without a players count', { ...task, players: undefined }],
+    ['a task with nobody playing', { ...task, players: 0, total: 0 }],
     ['a task with an empty word', { ...task, show: { kind: 'word', word: '' } }],
     ['a task with an unknown show', { ...task, show: { kind: 'video' } }],
     ['a task with a bad drawing', { ...task, show: { kind: 'drawing', drawing: 'x' } }],
     ['a task with negative time left', { ...task, remainingMs: -5 }],
     ['progress with a bad player id', { type: 'progress', term: 0, step: 0, submitted: ['nope'] }],
+    ['a submit for a slot that is not a step or write', { type: 'submit', step: 'draw', drawing: [] }],
+    ['a submit for the write slot in other letters', { type: 'submit', step: 'Write', drawing: [] }],
+    ['a submit with a null step', { type: 'submit', step: null, drawing: [] }],
+    ['a submit with a fractional step', { type: 'submit', step: 1.5, drawing: [] }],
+    ['a write submit with a bad stroke', { type: 'submit', step: 'write', drawing: [{ ...stroke, size: 7 }] }],
+    ['progress for an unknown slot', { type: 'progress', term: 0, step: 'writing', submitted: [] }],
+    ['progress with a null step', { type: 'progress', term: 0, step: null, submitted: [] }],
+    ['progress with a negative step', { type: 'progress', term: 0, step: -1, submitted: [] }],
+    ['a write task with nobody playing', { ...writeTask, players: 0 }],
+    ['a write task without a players count', { ...writeTask, players: undefined }],
+    ['a write task with a string players count', { ...writeTask, players: '3' }],
+    ['a write task with negative time left', { ...writeTask, remainingMs: -1 }],
+    ['a write task without time left', { ...writeTask, remainingMs: undefined }],
+    ['a write task without a term', { ...writeTask, term: undefined }],
+    ['a write task with a fractional term', { ...writeTask, term: 0.5 }],
+    ['a step task without a step', { ...task, step: undefined }],
+    ['a step task without a show', { ...task, show: undefined }],
   ])('returns null for %s', (_name, raw) => {
     expect(parseMsg(raw)).toBeNull()
   })
 })
 
 describe('review messages', () => {
-  const review = { type: 'review', term: 0, chain: 1, page: 2, total: 3, content: { kind: 'guess', by: '小美', drawing: [stroke] } }
+  const review = { type: 'review', term: 0, chain: 1, page: 2, total: 3, pageCount: 4, content: { kind: 'guess', by: '小美', drawing: [stroke] } }
 
   it('accepts the prompt on page 0 and a drawing or a guess on later pages', () => {
-    const prompt = { ...review, chain: 0, page: 0, content: { kind: 'prompt', by: '阿明', word: '貓' } }
+    const prompt = { ...review, chain: 0, page: 0, content: { kind: 'prompt', by: '阿明', prompt: { kind: 'word', word: '貓' } } }
     expect(parseMsg(prompt)).toEqual(prompt)
     expect(parseMsg({ ...review, page: 1, content: { kind: 'draw', by: '阿明', drawing: [stroke] } })).toMatchObject({ page: 1 })
     expect(parseMsg(review)).toEqual(review)
     expect(parseMsg({ ...review, content: { kind: 'guess', by: '小美', drawing: [] } })).toMatchObject({ page: 2 })
   })
 
+  it('accepts a prompt that was written by hand, blank included', () => {
+    const base = { ...review, chain: 0, page: 0 }
+    const drawn = { ...base, content: { kind: 'prompt', by: '阿明', prompt: { kind: 'hand', drawing: [stroke] } } }
+    const blank = { ...base, content: { kind: 'prompt', by: '阿明', prompt: { kind: 'hand', drawing: [] } } }
+    expect(parseMsg(drawn)).toEqual(drawn)
+    expect(parseMsg(blank)).toEqual(blank)
+  })
+
   it('accepts the last page of the last chain', () => {
     const last = { ...review, chain: 2, page: 3, content: { kind: 'draw', by: '小美', drawing: [] } }
     expect(parseMsg(last)).toEqual(last)
+  })
+
+  it('accepts the pages of a chain one shorter than players + 1, and nothing past them', () => {
+    const short = { ...review, pageCount: 3 }
+    expect(parseMsg(short)).toEqual(short)
+    expect(parseMsg({ ...short, chain: 2, page: 2, content: { kind: 'guess', by: '小美', drawing: [] } })).toMatchObject({ pageCount: 3 })
+    expect(parseMsg({ ...short, page: 3, content: { kind: 'draw', by: '小美', drawing: [] } })).toBeNull()
   })
 
   it('cleans the name and drops fields it does not know', () => {
@@ -260,18 +324,32 @@ describe('review messages', () => {
     ['a missing content', { ...review, content: undefined }],
     ['a null content', { ...review, content: null }],
     ['an unknown content kind', { ...review, content: { kind: 'video', by: 'a' } }],
-    ['a prompt with an empty word', { ...review, page: 0, content: { kind: 'prompt', by: 'a', word: '' } }],
+    ['a prompt with an empty word', { ...review, page: 0, content: { kind: 'prompt', by: 'a', prompt: { kind: 'word', word: '' } } }],
+    ['a prompt without a prompt', { ...review, page: 0, content: { kind: 'prompt', by: 'a' } }],
+    ['a prompt that is a bare word', { ...review, page: 0, content: { kind: 'prompt', by: 'a', word: 'x' } }],
+    ['a prompt of an unknown kind', { ...review, page: 0, content: { kind: 'prompt', by: 'a', prompt: { kind: 'photo' } } }],
+    ['a null prompt', { ...review, page: 0, content: { kind: 'prompt', by: 'a', prompt: null } }],
+    ['a hand prompt without a drawing', { ...review, page: 0, content: { kind: 'prompt', by: 'a', prompt: { kind: 'hand' } } }],
+    ['a hand prompt with a drawing that is not a list', { ...review, page: 0, content: { kind: 'prompt', by: 'a', prompt: { kind: 'hand', drawing: 'x' } } }],
+    ['a hand prompt with a bad stroke', { ...review, page: 0, content: { kind: 'prompt', by: 'a', prompt: { kind: 'hand', drawing: [{ ...stroke, pts: [1] }] } } }],
+    ['a hand prompt on a later page', { ...review, content: { kind: 'prompt', by: 'a', prompt: { kind: 'hand', drawing: [] } } }],
     ['a drawing without strokes array', { ...review, content: { kind: 'guess', by: 'a', drawing: 'x' } }],
     ['a drawing with a bad stroke', { ...review, content: { kind: 'guess', by: 'a', drawing: [{ ...stroke, color: 9 }] } }],
     ['a blank name', { ...review, content: { kind: 'guess', by: '  ', drawing: [] } }],
     ['a missing name', { ...review, content: { kind: 'guess', drawing: [] } }],
-    ['a prompt on a later page', { ...review, content: { kind: 'prompt', by: 'a', word: 'x' } }],
+    ['a prompt on a later page', { ...review, content: { kind: 'prompt', by: 'a', prompt: { kind: 'word', word: 'x' } } }],
     ['a drawing on page 0', { ...review, page: 0, content: { kind: 'draw', by: 'a', drawing: [] } }],
     ['a draw on a guess page', { ...review, content: { kind: 'draw', by: 'a', drawing: [] } }],
     ['a guess on a draw page', { ...review, page: 1, content: { kind: 'guess', by: 'a', drawing: [] } }],
     ['a chain past the last', { ...review, chain: 3 }],
     ['a page past the last', { ...review, page: 4 }],
-    ['no chains', { ...review, total: 0, chain: 0, page: 0 }],
+    ['a page at the end of a shorter chain', { ...review, pageCount: 2 }],
+    ['more pages than players + 1', { ...review, pageCount: 5, page: 4, content: { kind: 'guess', by: 'a', drawing: [] } }],
+    ['no pages', { ...review, pageCount: 0 }],
+    ['a missing page count', { ...review, pageCount: undefined }],
+    ['a fractional page count', { ...review, pageCount: 3.5 }],
+    ['a string page count', { ...review, pageCount: '4' }],
+    ['no chains', { ...review, total: 0, chain: 0, page: 0, pageCount: 1 }],
     ['a negative chain', { ...review, chain: -1 }],
     ['a fractional page', { ...review, page: 1.5 }],
     ['a string page', { ...review, page: '2' }],

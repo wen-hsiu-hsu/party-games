@@ -16,7 +16,42 @@ type Props = {
   onSubmit: (drawing: Drawing) => void
 }
 
-/** One step on one phone. Mount it with `key={task.step}` so each step starts with a clean canvas. */
+/** What the player has to go on, above the canvas. Writing a prompt has nothing to go on. */
+function Above({ task }: { task: Task }) {
+  if (task.kind === 'write') return <p className="text-lg">寫一個字或一句話，讓下一個人畫出來</p>
+  const { show } = task
+  if (show.kind === 'word') {
+    return (
+      <div>
+        <p className="text-lg">畫出這個</p>
+        <p data-testid="prompt-word" className="misprint text-5xl font-display font-black break-words">
+          {show.word}
+        </p>
+      </div>
+    )
+  }
+  const blank = show.drawing.length === 0
+  // Step 0 only shows a picture when its owner wrote the prompt by hand.
+  const text =
+    task.step === 0
+      ? blank
+        ? '題目是空白，想畫什麼都可以'
+        : '把左邊寫的題目畫出來'
+      : task.kind === 'guess'
+        ? '這是什麼？把答案寫在下面的畫布上'
+        : '把左邊寫的答案畫出來'
+  return (
+    <div className="flex items-start gap-3">
+      <div className="relative w-1/3 shrink-0">
+        <Canvas drawing={show.drawing} label={task.step === 0 ? '題目' : undefined} className="mx-0" />
+        {blank && <p className="absolute inset-0 flex items-center justify-center text-muted-foreground">空白</p>}
+      </div>
+      <p className="text-lg font-display font-black">{text}</p>
+    </div>
+  )
+}
+
+/** One step on one phone, or writing a prompt. Mount it with `key={slotOf(task)}` so each starts with a clean canvas. */
 export default function Step({ task, submitted, onSubmit }: Props) {
   const [drawing, dispatch] = useReducer(edit, [])
   const [color, setColor] = useState(0)
@@ -55,13 +90,13 @@ export default function Step({ task, submitted, onSubmit }: Props) {
     </div>
   )
 
-  const { show } = task
+  const big = task.kind === 'write' || task.show.kind === 'word'
   return (
     <main className="flex flex-1 flex-col gap-3 py-2">
       {line}
       <header className="flex items-baseline justify-between gap-3">
         <p className="text-lg font-display font-black">
-          第 {task.step + 1} / {task.total} 步 · {task.kind === 'draw' ? '畫' : '猜'}
+          {task.kind === 'write' ? '寫題目' : `第 ${task.step + 1} / ${task.total} 步 · ${task.kind === 'draw' ? '畫' : '猜'}`}
         </p>
         <p role="timer" className={cn('text-4xl font-display font-black tabular-nums', late && 'text-[var(--pop)]')}>
           {remaining}
@@ -73,35 +108,16 @@ export default function Step({ task, submitted, onSubmit }: Props) {
         <div className="flex flex-1 flex-col items-center justify-center gap-4">
           <p className="stamp text-3xl">已送出</p>
           <p role="status" className="text-xl font-display font-black tabular-nums">
-            等其他人… {submitted} / {task.total}
+            等其他人… {submitted} / {task.players}
           </p>
         </div>
       ) : (
         <>
-          {show.kind === 'word' ? (
-            <div>
-              <p className="text-lg">畫出這個</p>
-              <p data-testid="prompt-word" className="misprint text-5xl font-display font-black break-words">
-                {show.word}
-              </p>
-            </div>
-          ) : (
-            <div className="flex items-start gap-3">
-              <div className="relative w-1/3 shrink-0">
-                <Canvas drawing={show.drawing} className="mx-0" />
-                {show.drawing.length === 0 && (
-                  <p className="absolute inset-0 flex items-center justify-center text-muted-foreground">空白</p>
-                )}
-              </div>
-              <p className="text-lg font-display font-black">
-                {task.kind === 'guess' ? '這是什麼？把答案寫在下面的畫布上' : '把左邊寫的答案畫出來'}
-              </p>
-            </div>
-          )}
+          <Above task={task} />
           <Canvas
             drawing={drawing}
             pen={{ color, size, erase, onStroke: (stroke) => dispatch({ type: 'add', stroke }) }}
-            className={show.kind === 'word' ? 'max-w-[calc(50dvh*3/4)]' : 'max-w-[calc(42dvh*3/4)]'}
+            className={big ? 'max-w-[calc(50dvh*3/4)]' : 'max-w-[calc(42dvh*3/4)]'}
           />
           <Toolbar
             color={color}

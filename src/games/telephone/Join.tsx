@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { useWakeLock } from '@/lib/useWakeLock'
-import type { Task } from './game'
+import { slotOf, type Task } from './game'
 import { joinNet, type Net } from './net'
 import type { Player } from './player'
 import { pickHost } from './protocol'
@@ -51,12 +51,16 @@ export default function Join({ self, code, online, onLeave }: Props) {
       } else if (msg.type === 'full') {
         setLobbies((prev) => new Map(prev).set(from, 'full'))
       } else if (msg.type === 'task') {
-        const task: Task = { step: msg.step, total: msg.total, kind: msg.kind, show: msg.show, endsAt: Date.now() + msg.remainingMs }
+        const endsAt = Date.now() + msg.remainingMs
+        const task: Task =
+          msg.kind === 'write'
+            ? { kind: 'write', players: msg.players, endsAt }
+            : { kind: msg.kind, step: msg.step, total: msg.total, players: msg.players, show: msg.show, endsAt }
         setPlays((prev) => new Map(prev).set(from, { kind: 'step', task, submitted: 0 }))
       } else if (msg.type === 'progress') {
         setPlays((prev) => {
           const play = prev.get(from)
-          if (play?.kind !== 'step' || play.task.step !== msg.step) return prev
+          if (play?.kind !== 'step' || slotOf(play.task) !== msg.step) return prev
           return new Map(prev).set(from, { ...play, submitted: msg.submitted.length })
         })
       } else if (msg.type === 'review') {
@@ -96,16 +100,16 @@ export default function Join({ self, code, online, onLeave }: Props) {
   if (host !== null && play?.kind === 'step') {
     return (
       <Step
-        key={play.task.step}
+        key={slotOf(play.task)}
         task={play.task}
         submitted={play.submitted}
-        onSubmit={(drawing) => netRef.current?.send({ type: 'submit', step: play.task.step, drawing }, host)}
+        onSubmit={(drawing) => netRef.current?.send({ type: 'submit', step: slotOf(play.task), drawing }, host)}
       />
     )
   }
   if (play?.kind === 'review') {
-    const { chain, total, page, pages } = play.view
-    return <Review chain={chain} total={total} page={page} pages={[...pages.values()]} />
+    const { chain, total, pageCount, page, pages } = play.view
+    return <Review chain={chain} total={total} pageCount={pageCount} page={page} pages={[...pages.values()]} />
   }
   if (play?.kind === 'end') {
     return (

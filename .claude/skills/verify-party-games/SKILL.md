@@ -99,6 +99,7 @@ Run cleanup after a failed attempt too, so ports and processes do not pile up.
 | `scripts/down.sh` | `.claude/skills/verify-party-games/scripts/down.sh` |
 | `scripts/harness.js` | `evaluate_script` with `sourcePath` (absolute) and `format: "script"` |
 | `scripts/review-probe.js` | same way, after `harness.js`: reads the telephone review screen (labels, canvas fingerprints), logs every screen change with `Date.now()`; see `features/telephone-review.md` |
+| `scripts/own-prompts-analyze.mjs` | `node` on a run folder with the three review logs of a 自己出題 game; see `features/telephone-own-prompts.md` |
 
 ## Feature map
 

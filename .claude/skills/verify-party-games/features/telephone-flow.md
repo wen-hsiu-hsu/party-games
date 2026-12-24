@@ -4,12 +4,12 @@ One round of 你畫我猜傳話 in word-bank mode (dev builds only). The host pi
 
 ## Sub-features
 
-- `flow.setup`: host `開始` in the lobby → 設定 page: radio 題庫 (banks with fewer words than players are disabled), radio 每一步的時間 (`畫 60 秒 猜 30 秒`, `畫 90 秒 猜 60 秒` default, `畫 120 秒 猜 90 秒`), button `N 人開始`, `回大廳`.
-- `flow.step`: header `第 s / N 步 · 畫|猜`, `role=timer` seconds, a line at the top and the bottom draining over the time left. Step 1 shows `畫出這個` and the word (`[data-testid=prompt-word]`); later steps show the page before as canvas `上一頁` (`空白` over it when blank).
+- `flow.setup`: host `開始` in the lobby → 設定 page: radio 出題方式 (`題庫` default, `自己出題`: see [telephone-own-prompts.md](telephone-own-prompts.md)), radio 題庫 (banks with fewer words than players are disabled), radio 每一步的時間 (`畫 60 秒 猜 30 秒`, `畫 90 秒 猜 60 秒` default, `畫 120 秒 猜 90 秒`), button `N 人開始`, `回大廳`.
+- `flow.step`: header `第 s / N 步 · 畫|猜`, `role=timer` seconds, a line at the top and the bottom draining over the time left. Step 1 shows `畫出這個` and the word (`[data-testid=prompt-word]`); later steps show the page before as canvas `上一頁` (`空白` over it when blank). In 自己出題 step 1 shows the previous player's handwriting as canvas `題目` instead of the word, and the header says `第 s / N−1 步`.
 - `flow.submit`: `送出` → `已送出` stamp and `等其他人… k / N`.
 - `flow.timeout`: a player who does nothing submits what is on the canvas (blank) at the deadline.
 - `flow.rotation`: on step s player p holds chain (p − s) mod N, so it shows what player p − 1 made on the step before.
-- `flow.done`: after N steps every phone goes straight to the review, chain 1 page 1 (`出題 · <owner>` and the word); recipe in [telephone-review.md](telephone-review.md).
+- `flow.done`: after N steps (N−1 in 自己出題) every phone goes straight to the review, chain 1 page 1 (`出題 · <owner>` and the word); recipe in [telephone-review.md](telephone-review.md).
 
 ## How to get to it (user POV)
 

@@ -35,4 +35,5 @@ Each file: H1 title, one paragraph, then exactly `Sub-features`, `How to get to 
 - [Telephone canvas](./telephone-canvas.md): draw, colours, sizes, eraser, undo, clear, frame time.
 - [Telephone room and lobby](./telephone-room.md): nickname, open a room, join by link or code, roster, start gate, reload.
 - [Telephone game flow](./telephone-flow.md): setup, draw/guess steps, timer and auto-submit, blank pages, hand-off to the review.
+- [Telephone own-prompt mode](./telephone-own-prompts.md): 出題方式 toggle, write phase, handwritten prompt on step 1 and in the review, bank mode unchanged.
 - [Telephone review](./telephone-review.md): host flips pages, players follow, play again, reload mid-review.

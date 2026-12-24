@@ -4,13 +4,13 @@ import type { ReviewMsg } from './protocol'
 import { foldReview, type ReviewView } from './reviewView'
 
 const page = (n: number): ReviewPage =>
-  n === 0 ? { kind: 'prompt', by: 'a', word: 'w' } : { kind: n % 2 === 1 ? 'draw' : 'guess', by: 'b', drawing: [{ color: 0, size: 0, erase: false, pts: [n, n] }] }
-const msg = (chain: number, n: number): ReviewMsg => ({ type: 'review', term: 0, chain, page: n, total: 3, content: page(n) })
+  n === 0 ? { kind: 'prompt', by: 'a', prompt: { kind: 'word', word: 'w' } } : { kind: n % 2 === 1 ? 'draw' : 'guess', by: 'b', drawing: [{ color: 0, size: 0, erase: false, pts: [n, n] }] }
+const msg = (chain: number, n: number): ReviewMsg => ({ type: 'review', term: 0, chain, page: n, total: 3, pageCount: 4, content: page(n) })
 const shown = (v: ReviewView) => [...v.pages.keys()]
 
 describe('foldReview', () => {
   it('starts a view from the first message', () => {
-    expect(foldReview(null, msg(0, 0))).toEqual({ chain: 0, total: 3, page: 0, pages: new Map([[0, page(0)]]) })
+    expect(foldReview(null, msg(0, 0))).toEqual({ chain: 0, total: 3, pageCount: 4, page: 0, pages: new Map([[0, page(0)]]) })
   })
 
   it('keeps earlier pages of the same chain and adds the new one on top', () => {

@@ -1,10 +1,10 @@
 # Telephone review
 
-The review of 你畫我猜傳話 (dev builds only) after the last step. Each chain has N + 1 pages: the prompt word (`出題 · <owner>`), then what each player drew or guessed (`<name> 畫` / `<name> 猜`). The host flips with 上一頁 and 下一頁 and every phone shows the same chain up to the current page, earlier pages staying above the newest. After the last page of the last chain the host sees `回顧完了` with 再玩一局, 上一頁 and 關房; players see `回顧完了` and wait. 再玩一局 returns every phone to the lobby roster.
+The review of 你畫我猜傳話 (dev builds only) after the last step. Each chain has N + 1 pages in the word bank (N in 自己出題, whose game has N−1 steps): the prompt word (`出題 · <owner>`), then what each player drew or guessed (`<name> 畫` / `<name> 猜`). The host flips with 上一頁 and 下一頁 and every phone shows the same chain up to the current page, earlier pages staying above the newest. After the last page of the last chain the host sees `回顧完了` with 再玩一局, 上一頁 and 關房; players see `回顧完了` and wait. 再玩一局 returns every phone to the lobby roster.
 
 ## Sub-features
 
-- `review.page`: header `第 c / N 條` and `p / N+1 頁` (`[data-testid=review-chain]`, `[data-testid=review-page-no]`), one `[data-testid=review-page]` per page shown, a word in `[data-testid=review-word]` or a canvas named like its label (`阿明 畫`, not `上一頁`), `空白` over a blank drawing.
+- `review.page`: header `第 c / N 條` and `p / M 頁` (M = N+1, or N in 自己出題) (`[data-testid=review-chain]`, `[data-testid=review-page-no]`), one `[data-testid=review-page]` per page shown, a word in `[data-testid=review-word]` or a canvas named like its label (`阿明 畫`, not `上一頁`), `空白` over a blank drawing.
 - `review.flip`: host buttons `上一頁` (disabled on chain 1 page 1) and `下一頁`. Next on the last page of a chain starts the next chain at its prompt; previous on a prompt goes to the last page of the chain before. Each flip sends one page (`review`); a flip into another chain, backwards included, sends pages 0…p of that chain.
 - `review.end`: after the last page of the last chain, `回顧完了`. Host: `再玩一局`, `上一頁` (back to the last page of the last chain), `關房`. Players: waiting text and `離開`.
 - `review.again`: `再玩一局` → host lobby with the same roster (`N / 10 人`, same bank and seconds on 設定), players show `已連上主機` and the same list.
