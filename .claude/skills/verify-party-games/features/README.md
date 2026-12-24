@@ -34,4 +34,5 @@ Each file: H1 title, one paragraph, then exactly `Sub-features`, `How to get to 
 - [Charades custom bank import](./charades-import.md): paste AI JSON, preview, save, select, delete.
 - [Telephone canvas](./telephone-canvas.md): draw, colours, sizes, eraser, undo, clear, frame time.
 - [Telephone room and lobby](./telephone-room.md): nickname, open a room, join by link or code, roster, start gate, reload.
-- [Telephone game flow](./telephone-flow.md): setup, draw/guess steps, timer and auto-submit, blank pages, all-done screen.
+- [Telephone game flow](./telephone-flow.md): setup, draw/guess steps, timer and auto-submit, blank pages, hand-off to the review.
+- [Telephone review](./telephone-review.md): host flips pages, players follow, play again, reload mid-review.
