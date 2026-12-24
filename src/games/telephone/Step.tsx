@@ -43,7 +43,7 @@ function Above({ task }: { task: Task }) {
   return (
     <div className="flex items-start gap-3">
       <div className="relative w-1/3 shrink-0">
-        <Canvas drawing={show.drawing} className="mx-0" />
+        <Canvas drawing={show.drawing} label={task.step === 0 ? '題目' : undefined} className="mx-0" />
         {blank && <p className="absolute inset-0 flex items-center justify-center text-muted-foreground">空白</p>}
       </div>
       <p className="text-lg font-display font-black">{text}</p>
