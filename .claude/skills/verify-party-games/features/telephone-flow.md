@@ -1,0 +1,37 @@
+# Telephone game flow
+
+One round of 你畫我猜傳話 in word-bank mode (dev builds only). The host picks a bank and the time per step, then every player draws their own word; each later step passes every chain to the next player, alternating guess (written on the canvas) and draw, until each chain has been through everyone. The host owns the clock: phones submit on their own when time runs out, and the host fills a blank page for anyone still missing 3 s after the deadline. When everyone has submitted, the next step starts without waiting.
+
+## Sub-features
+
+- `flow.setup`: host `開始` in the lobby → 設定 page: radio 題庫 (banks with fewer words than players are disabled), radio 每一步的時間 (`畫 60 秒 猜 30 秒`, `畫 90 秒 猜 60 秒` default, `畫 120 秒 猜 90 秒`), button `N 人開始`, `回大廳`.
+- `flow.step`: header `第 s / N 步 · 畫|猜`, `role=timer` seconds, a line at the top and the bottom draining over the time left. Step 1 shows `畫出這個` and the word (`[data-testid=prompt-word]`); later steps show the page before as canvas `上一頁` (`空白` over it when blank).
+- `flow.submit`: `送出` → `已送出` stamp and `等其他人… k / N`.
+- `flow.timeout`: a player who does nothing submits what is on the canvas (blank) at the deadline.
+- `flow.rotation`: on step s player p holds chain (p − s) mod N, so it shows what player p − 1 made on the step before.
+- `flow.done`: after N steps every phone shows `全部完成`; host button `關房`, players `離開`.
+
+## How to get to it (user POV)
+
+- Host opens a room ([telephone-room.md](telephone-room.md)), waits for 3+ players, `開始` → choose → `N 人開始`.
+
+## Driving it with chrome-devtools MCP
+
+Preconditions: three contexts `t-a` (host), `t-b`, `t-c` in one room with the lobby showing `3 / 10 人` (see telephone-room.md; setting `localStorage['telephone.name']` before loading skips the name form when that is not under test). Harness installed on every page after the game starts.
+
+- **Start**: host `click` `開始`, snapshot shows 設定; keep the default time to prove a 90 s draw countdown, or pick `畫 60 秒` for a faster run; `click` `3 人開始`. Read `[data-testid=prompt-word]` on each page: three different words.
+- **Timeline**: on each page install a sampler, `setInterval` 50 ms pushing `[Date.now(), main.innerText.split('\n')[0]]` into `window.__log` on change. It gives the exact time every step began on every phone.
+- **Draw and submit**: `__verify.draw(...)` with a distinct shape per player (horizontal, vertical, square…), then `click` `送出` from a fresh snapshot. Expect `等其他人… k / 3`.
+- **Timeout**: leave one player untouched. The next step must start at the deadline (host start + draw seconds), not 3 s later; 3 s later would mean the host filled the page, not the phone.
+- **Rotation**: on the next step read canvas `上一頁` on every page (`getImageData` bounding box or corner samples) and match each to the shape player p − 1 drew. The untouched player's successor sees 0 inked pixels and `空白`.
+- **Early advance**: when everyone submits, the next step starts well before the deadline (compare `__log` times).
+- **Done**: after the last step `wait_for ["全部完成"]` on every page.
+- **Errors**: `__verify.errors()` → `[]`; console only relay warns and the getImageData readback warn.
+
+## Gotchas
+
+- The chrome-devtools MCP only reads and writes files under the main checkout: from a worktree, load `harness.js` from the main repo path (it is the same file) and save screenshots under the main repo's `.claude/verify-runs/`.
+- A guess step has two canvases. `__verify.draw` hits `畫布`; check `復原` enabled to be sure the stroke landed.
+- Timings across contexts share one machine clock, so `__log` times compare directly. Real phones do not: the host sends time left, not a deadline.
+- A 90 s step needs the wait. `wait_for` with an 80 s+ timeout, not a tight loop.
+- Not covered on desktop: Wake Lock during the game, 10-device step latency, phones on real Wi‑Fi.

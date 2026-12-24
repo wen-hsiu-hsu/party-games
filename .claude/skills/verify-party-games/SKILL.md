@@ -80,7 +80,7 @@ Write to `.claude/verify-runs/<YYYY-MM-DD>-<branch-or-topic>/` (gitignored with 
 - the JSON returned by the harness calls and the snapshot text that shows the end state (paste into `notes.md` in the same folder, with branch, HEAD, URL and pageIds);
 - the console list for every page used.
 
-Proof standards: drive the user path (real clicks on real buttons; synthetic pointers only on the canvas, where the browser offers nothing better); show the action and the resulting state, not just a final screen; check the side effect (stroke counter `[data-testid=stats]`, pixels, `localStorage` for imports) alongside the screenshot. Desktop Chrome cannot prove device behaviour: tilt (devicemotion), Wake Lock, fullscreen/orientation lock, audio on iOS, real-finger feel. Say "not covered, needs a real phone" for those, never "verified".
+Proof standards: drive the user path (real clicks on real buttons; synthetic pointers only on the canvas, where the browser offers nothing better); show the action and the resulting state, not just a final screen; check the side effect (`復原` enabled, pixels, `localStorage` for imports) alongside the screenshot. Desktop Chrome cannot prove device behaviour: tilt (devicemotion), Wake Lock, fullscreen/orientation lock, audio on iOS, real-finger feel. Say "not covered, needs a real phone" for those, never "verified".
 
 ## Cleanup
 

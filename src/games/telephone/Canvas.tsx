@@ -1,4 +1,5 @@
 import { useEffect, useRef, type PointerEvent } from 'react'
+import { cn } from '@/lib/utils'
 import { addPoint, drawAll, drawStroke, toUnit, type Drawing, type Stroke } from './drawing'
 
 type Box = { width: number; height: number }
@@ -10,15 +11,12 @@ function repaint(canvas: HTMLCanvasElement | null, drawing: Drawing, box: Box) {
   drawAll(ctx, drawing, box.width, box.height)
 }
 
-type Props = {
-  drawing: Drawing
-  color: number
-  size: number
-  erase: boolean
-  onStroke: (stroke: Stroke) => void
-}
+export type Pen = { color: number; size: number; erase: boolean; onStroke: (stroke: Stroke) => void }
 
-export default function Canvas({ drawing, color, size, erase, onStroke }: Props) {
+/** Without a pen the canvas only shows `drawing`. `className` sizes the frame. */
+type Props = { drawing: Drawing; pen?: Pen; className?: string }
+
+export default function Canvas({ drawing, pen, className }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const drawingRef = useRef(drawing)
   const box = useRef<Box>({ width: 0, height: 0 })
@@ -62,10 +60,10 @@ export default function Canvas({ drawing, color, size, erase, onStroke }: Props)
 
   function onPointerDown(e: PointerEvent<HTMLCanvasElement>) {
     // A second finger, or a mouse button other than the main one, does not start another stroke.
-    if (active.current || e.button !== 0) return
+    if (!pen || active.current || e.button !== 0) return
     e.currentTarget.setPointerCapture(e.pointerId)
     const [x, y] = point(e)
-    const stroke: Stroke = { color, size, erase, pts: [x, y] }
+    const stroke: Stroke = { color: pen.color, size: pen.size, erase: pen.erase, pts: [x, y] }
     active.current = { pointerId: e.pointerId, stroke }
     const ctx = context()
     if (ctx) drawStroke(ctx, stroke, box.current.width, box.current.height)
@@ -91,15 +89,20 @@ export default function Canvas({ drawing, color, size, erase, onStroke }: Props)
     if (!a || a.pointerId !== e.pointerId) return
     active.current = null
     committed.current = a.stroke
-    onStroke(a.stroke)
+    pen?.onStroke(a.stroke)
   }
 
   return (
     // The border sits on the wrapper so the canvas box and its pointer coordinates match exactly.
-    <div className="mx-auto aspect-[3/4] w-full max-w-[calc(65dvh*3/4)] overflow-hidden rounded-sm border-2 border-foreground bg-card">
+    <div
+      className={cn(
+        'mx-auto aspect-[3/4] w-full max-w-[calc(65dvh*3/4)] overflow-hidden rounded-sm border-2 border-foreground bg-card',
+        className,
+      )}
+    >
       <canvas
         ref={canvasRef}
-        aria-label="畫布"
+        aria-label={pen ? '畫布' : '上一頁'}
         className="block size-full touch-none select-none [-webkit-touch-callout:none]"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
