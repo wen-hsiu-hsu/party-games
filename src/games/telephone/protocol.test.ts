@@ -374,6 +374,14 @@ describe('replica', () => {
   const review = reduce(finished, { type: 'next' })
   let end = review
   for (let i = 0; i < 20; i++) end = reduce(end, { type: 'next' })
+  // The same game with prompts written by hand: one step fewer, so the review chains have 2 pages and the game's shift is 1.
+  const hands = players.map(() => ({ kind: 'hand' as const, drawing: [stroke] }))
+  const own0 = startGame(players, hands, seconds, 1000)
+  const own1 = players.reduce<Game>((g, p) => reduce(g, { type: 'submit', by: p.id, step: 0, drawing: [stroke], now: 2000 }), own0)
+  const ownDone = players.reduce<Game>((g, p) => reduce(g, { type: 'submit', by: p.id, step: 1, drawing: [], now: 3000 }), own1)
+  const ownReview = reduce(ownDone, { type: 'next' })
+  let ownEnd = ownReview
+  for (let i = 0; i < 20; i++) ownEnd = reduce(ownEnd, { type: 'next' })
   const state = (game: Game | null): HostState => ({ lineage, openedAt: 1, term: 2, host: pid(0), lobby: players, game })
   const full = (game: Game | null) => ({ type: 'replica', term: 2, seq: 4, at: 5000, kind: 'full', state: state(game) })
   // Through JSON, as it travels.
@@ -386,6 +394,10 @@ describe('replica', () => {
     ['a later step', step1],
     ['the review', review],
     ['the end', end],
+    ['step 0 of a game with hand-written prompts', own0],
+    ['its last step', own1],
+    ['its review', ownReview],
+    ['its end', ownEnd],
   ])('carries the whole state in %s', (_name, game) => {
     expect(wire(full(game))).toEqual(full(game))
   })
@@ -427,6 +439,12 @@ describe('replica', () => {
     ['a state with a missing game', { ...full(null), state: { ...state(null), game: undefined } }],
     ['a game of an unknown phase', full({ ...s1, phase: 'pause' } as unknown as Game)],
     ['a step past the last', full({ ...s1, step: 3 })],
+    ['a step without a shift', full({ ...s1, shift: undefined } as unknown as Game)],
+    ['a step with a fractional shift', full({ ...s1, shift: 0.5 })],
+    ['a word-bank step with a shift', full({ ...s1, shift: 1 })],
+    ['a hand-prompt step without the shift', full({ ...(own1 as Extract<Game, { phase: 'step' }>), shift: 0 })],
+    ['a hand-prompt step with a shift of 2', full({ ...(own1 as Extract<Game, { phase: 'step' }>), shift: 2 })],
+    ['a step past the last of a game with a shift', full({ ...(own0 as Extract<Game, { phase: 'step' }>), step: 2 })],
     ['a step without seconds', full({ ...s1, seconds: { draw: 0, guess: 60 } })],
     ['a step with a chain missing', full({ ...s1, chains: s1.chains.slice(1) })],
     ['a step with a chain too long for it', full({ ...s1, chains: s1.chains.with(0, { ...s1.chains[0], pages: Array(3).fill(s1.chains[0].pages[0]) }) })],
@@ -436,6 +454,10 @@ describe('replica', () => {
     ['a write phase with a bad written drawing', full({ ...writing, written: [null, [{ ...stroke, color: 9 }], null] } as Game)],
     ['a review on a page past the last', full({ ...(review as Extract<Game, { phase: 'review' }>), page: 4 })],
     ['an end with unfinished chains', full({ phase: 'end', players, chains: s1.chains })],
+    ['a review of hand-written prompts on a page past the last', full({ ...(ownReview as Extract<Game, { phase: 'review' }>), page: 3 })],
+    ['an end of hand-written prompts with a chain one page too long', full({ phase: 'end', players, chains: (finished as Extract<Game, { phase: 'review' }>).chains.map((c, i) => ({ ...c, prompt: hands[i] })) })],
+    ['an end of word prompts with a chain one page too short', full({ phase: 'end', players, chains: (ownDone as Extract<Game, { phase: 'review' }>).chains.map((c, i) => ({ ...c, prompt: words[i] })) })],
+    ['an end with chains of different length', full({ phase: 'end', players, chains: (ownDone as Extract<Game, { phase: 'review' }>).chains.with(0, (finished as Extract<Game, { phase: 'review' }>).chains[0]) })],
   ])('returns null for %s', (_name, raw) => {
     expect(wire(raw)).toBeNull()
   })

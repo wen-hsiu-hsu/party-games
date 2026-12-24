@@ -76,7 +76,7 @@ function host(game: Game, term = 0) {
 }
 
 const submitAll = (g: Game, step: Slot, who: number[], now: number): GameEvent[] =>
-  who.map((i) => ({ type: 'submit', by: g.players[i].id, step, drawing: mark(i, step === 'write' ? -1 : step), now }))
+  who.map((i) => ({ type: 'submit', by: g.players[i].id, step, drawing: mark(i, step === 'write' ? 99 : step), now }))
 
 describe('beats', () => {
   const a = { ...announced(id(1), 1), peer: 'b' }
@@ -353,29 +353,62 @@ describe('resume', () => {
   })
 
   // The plan: after taking over from a replica, the next step is what the original host would have computed.
-  it.each([
-    ['mid-step, the old host\'s page already in', [0, 2], 1],
-    ['mid-step, a page lost on its way to the old host', [0, 3], 2],
-    ['at the very end of a step', [0, 1, 2], 2],
-  ])('carries on exactly as the old host would have: %s', (_name, before, lost) => {
+  // Hand-written prompts have one step fewer, so 5 players play them to the same step 2 as 4 do in the word bank.
+  const range = (n: number) => Array.from({ length: n }, (_, i) => i)
+  const begin = (own: boolean, n: number) => {
+    if (!own) return host(startGame(players(n), prompts(n), seconds, T0))
+    const h = host(startWrite(players(n), seconds, T0))
+    for (const e of submitAll(h.game, 'write', range(n), T0)) h.apply(e)
+    return h
+  }
+  describe.each([
+    ['bank mode', false, 4],
+    ['own prompts', true, 5],
+  ])('in %s', (_mode, own, n) => {
+    it.each([
+      ['mid-step, the old host\'s page already in', [0, 2], 1],
+      ['mid-step, a page lost on its way to the old host', [0, 3], 2],
+      ['at the very end of a step', [0, 1, 2], 2],
+    ])('carries on exactly as the old host would have: %s', (_name, before, lost) => {
+      const original = begin(own, n)
+      expect((original.game as Extract<Game, { phase: 'step' }>).shift).toBe(own ? 1 : 0)
+      for (let step = 0; step < 2; step++) for (const e of submitAll(original.game, step, range(n), T0 + step)) original.apply(e)
+      for (const e of submitAll(original.game, 2, before, T0 + 10)) original.apply(e)
+      // The old host (p0) goes. p1 takes over from its copy; player `lost` had handed in a page the copy never got.
+      let rebuilt = resume(original.holder!.state, players(n)[1], T0 + 10, T0 + 20_000, null).game!
+      let reference = reduce(original.game, { type: 'presence', id: id(0), online: false, now: T0 + 20_000 })
+      // Everyone else hands in (again) on both; the one whose page was lost resends it to the new host.
+      const rest = range(n).filter((i) => i > 0 && (!before.includes(i) || i === lost))
+      for (const e of submitAll(reference, 2, rest, T0 + 20_001)) {
+        reference = reduce(reference, e)
+        rebuilt = reduce(rebuilt, e)
+      }
+      const next = (g: Game) => g.players.map((p) => taskFor(g as Extract<Game, { phase: 'step' }>, p.id))
+      expect((rebuilt as Extract<Game, { phase: 'step' }>).step).toBe(3)
+      expect(next(rebuilt).map((t) => t && { ...t, endsAt: 0 })).toEqual(next(reference).map((t) => t && { ...t, endsAt: 0 }))
+      expect(rebuilt.players).toEqual(reference.players)
+      expect('chains' in rebuilt && rebuilt.chains).toEqual('chains' in reference && reference.chains)
+    })
+  })
+
+  it('carries on from the write phase of own prompts as the old host would have: the prompts, the shift and the next step', () => {
     const n = 4
-    const original = host(startGame(players(n), prompts(n), seconds, T0))
-    for (let step = 0; step < 2; step++) for (const e of submitAll(original.game, step, [0, 1, 2, 3], T0 + step)) original.apply(e)
-    for (const e of submitAll(original.game, 2, before, T0 + 10)) original.apply(e)
-    // The old host (p0) goes. p1 takes over from its copy; player `lost` had handed in a page the copy never got.
-    let rebuilt = resume(original.holder!.state, players(n)[1], T0 + 10, T0 + 20_000, null).game!
+    const original = host(startWrite(players(n), seconds, T0))
+    for (const e of submitAll(original.game, 'write', [0, 1, 2], T0 + 1)) original.apply(e)
+    // The old host goes before the last prompt; p3's phone sends it again to the new host.
+    let rebuilt = resume(original.holder!.state, players(n)[1], T0 + 2, T0 + 20_000, null).game!
     let reference = reduce(original.game, { type: 'presence', id: id(0), online: false, now: T0 + 20_000 })
-    // Everyone else hands in (again) on both; the one whose page was lost resends it to the new host.
-    const rest = [1, 2, 3].filter((i) => !before.includes(i) || i === lost)
-    for (const e of submitAll(reference, 2, rest, T0 + 20_001)) {
+    for (const e of submitAll(reference, 'write', [3], T0 + 20_001)) {
       reference = reduce(reference, e)
       rebuilt = reduce(rebuilt, e)
     }
+    const r = rebuilt as Extract<Game, { phase: 'step' }>
+    expect(r.phase).toBe('step')
+    expect(r.shift).toBe(1)
+    // p2 holds chain 1 at step 0 and draws what p1 wrote.
+    expect(taskFor(r, id(2))).toMatchObject({ step: 0, total: 3, players: 4, show: { kind: 'drawing', drawing: mark(1, 99) } })
     const next = (g: Game) => g.players.map((p) => taskFor(g as Extract<Game, { phase: 'step' }>, p.id))
-    expect((rebuilt as Extract<Game, { phase: 'step' }>).step).toBe(3)
     expect(next(rebuilt).map((t) => t && { ...t, endsAt: 0 })).toEqual(next(reference).map((t) => t && { ...t, endsAt: 0 }))
-    expect(rebuilt.players).toEqual(reference.players)
-    expect('chains' in rebuilt && rebuilt.chains).toEqual('chains' in reference && reference.chains)
   })
 })
 
@@ -406,7 +439,7 @@ describe('the old host coming back', () => {
 // at handwriting drawn on the real canvas, one pointer move per frame: a 3-character word (24 strokes, 308 points) came to
 // 3,463 bytes and a 10-character sentence (80 strokes, 990 points) to 11,286 bytes, so every guess page here is the larger.
 // Every message is counted once per receiver. With a copy for all 9 other players this came to 29.9 MB (bank) and 30.9 MB
-// (own prompts), so the replicas go to HOLDERS players only.
+// (own prompts, before they had one step fewer; 29.9 MB now), so the replicas go to HOLDERS players only.
 describe('replica traffic for 10 players', () => {
   const DRAW_BYTES = 56_800
   const GUESS_BYTES = 11_300
