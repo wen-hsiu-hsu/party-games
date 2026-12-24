@@ -6,33 +6,55 @@ import type { RoomCode } from './roomCode'
 const APP_ID = 'party-games/telephone'
 
 export type Net = {
-  /** Sends to one peer, or to everyone in the room when `to` is omitted. Fails silently if the peer is gone. */
+  /** Sends to one peer, or to everyone in the room when `to` is omitted. Fails silently if the peer is gone or the room is closed. */
   send(msg: Msg, to?: string): void
-  onMessage(cb: (msg: Msg, from: string) => void): void
-  onPeer(cb: (e: PeerEvent) => void): void
-  leave(): void
+  /** Returns what stops the listening. A listener stays through `close` and the next `open`. */
+  onMessage(cb: (msg: Msg, from: string) => void): () => void
+  onPeer(cb: (e: PeerEvent) => void): () => void
 }
 
-export function joinNet(code: RoomCode): Net {
-  const room = joinRoom({ appId: APP_ID }, code)
-  const action = room.makeAction<Msg>('m')
+/**
+ * A page's one connection to its room, whatever its role. The host and player screens take turns listening on it, so a
+ * player who becomes host, or a host who becomes a player, keeps its peer id: rejoining from the same page failed 4 in 18
+ * times (T0).
+ */
+export type Link = Net & { open(code: RoomCode): void; close(): void }
+
+export function createNet(): Link {
+  const messages = new Set<(msg: Msg, from: string) => void>()
+  const peers = new Set<(e: PeerEvent) => void>()
+  let room: { send: Net['send']; leave(): void } | null = null
+  const listen = <T,>(set: Set<T>, cb: T) => {
+    set.add(cb)
+    return () => {
+      set.delete(cb)
+    }
+  }
   return {
-    send: (msg, to) => {
-      // Sending to a peer that just left rejects; there is nothing to recover.
-      action.send(msg, { target: to ?? null }).catch(() => {})
-    },
-    onMessage: (cb) => {
+    send: (msg, to) => room?.send(msg, to),
+    onMessage: (cb) => listen(messages, cb),
+    onPeer: (cb) => listen(peers, cb),
+    open: (code) => {
+      const joined = joinRoom({ appId: APP_ID }, code)
+      const action = joined.makeAction<Msg>('m')
       action.onMessage((data, { peerId }) => {
         const msg = parseMsg(data)
-        if (msg) cb(msg, peerId)
+        if (msg) for (const cb of [...messages]) cb(msg, peerId)
       })
+      const tell = (e: PeerEvent) => {
+        for (const cb of [...peers]) cb(e)
+      }
+      joined.onPeerJoin(({ peerId, userId }) => tell({ kind: 'join', peer: peerId, user: userId }))
+      joined.onPeerLeave(({ peerId, userId }) => tell({ kind: 'leave', peer: peerId, user: userId }))
+      room = {
+        // Sending to a peer that just left rejects; there is nothing to recover.
+        send: (msg, to) => void action.send(msg, { target: to ?? null }).catch(() => {}),
+        leave: () => void joined.leave().catch(() => {}),
+      }
     },
-    onPeer: (cb) => {
-      room.onPeerJoin(({ peerId, userId }) => cb({ kind: 'join', peer: peerId, user: userId }))
-      room.onPeerLeave(({ peerId, userId }) => cb({ kind: 'leave', peer: peerId, user: userId }))
-    },
-    leave: () => {
-      room.leave().catch(() => {})
+    close: () => {
+      room?.leave()
+      room = null
     },
   }
 }

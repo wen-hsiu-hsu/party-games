@@ -1,0 +1,394 @@
+import { describe, expect, it } from 'vitest'
+import type { Drawing } from './drawing'
+import { reduce, slotOf, startGame, startWrite, taskFor, type Game, type GameEvent, type Prompt, type Slot } from './game'
+import {
+  applyReplica,
+  beats,
+  eventReplica,
+  fullReplica,
+  HOST_GRACE_MS,
+  openRoom,
+  pickHost,
+  playersOf,
+  RANK_MS,
+  resume,
+  resumeReplica,
+  shouldTakeOver,
+  successors,
+  takeoverAfter,
+  type Holder,
+  type HostState,
+  type KnownHost,
+  type Lineage,
+} from './host'
+import type { Player, PlayerId } from './player'
+import { parseMsg, type ReplicaMsg } from './protocol'
+
+const id = (i: number) => `${i}`.padStart(16, '0') as PlayerId
+const players = (n: number): Player[] => Array.from({ length: n }, (_, i) => ({ id: id(i), name: `p${i}`, online: true }))
+const prompts = (n: number): Prompt[] => Array.from({ length: n }, (_, i) => ({ kind: 'word', word: `w${i}` }))
+const seconds = { draw: 90, guess: 60 }
+// A drawing that says who made it and for which step, so a test can tell pages apart.
+const mark = (player: number, step: number): Drawing => [{ color: 0, size: 0, erase: false, pts: [player, step] }]
+const L = '0123456789abcdef' as Lineage
+const M = 'fedcba9876543210' as Lineage
+const T0 = 1_000_000
+
+const announced = (playerId: PlayerId, term: number, extra: Partial<KnownHost> = {}): KnownHost => ({
+  term,
+  lineage: L,
+  openedAt: T0,
+  playerId,
+  heard: T0,
+  ...extra,
+})
+
+/** A host's game and the copy a player builds from the replica messages it sends, through JSON as they travel. */
+function host(game: Game, term = 0) {
+  const state: HostState = { lineage: L, openedAt: T0, term, host: game.players[0].id, lobby: game.players, game }
+  let seq = 0
+  let holder: Holder | null = null
+  const deliver = (msg: ReplicaMsg) => {
+    const parsed = parseMsg(JSON.parse(JSON.stringify(msg)))
+    if (parsed?.type !== 'replica') throw new Error('replica did not survive the wire')
+    holder = applyReplica(holder, parsed)
+  }
+  deliver(fullReplica(state, seq, T0))
+  return {
+    get game() {
+      return state.game!
+    },
+    get holder() {
+      return holder
+    },
+    apply(e: GameEvent) {
+      const next = reduce(state.game!, e)
+      if (next === state.game) return
+      state.game = next
+      deliver(eventReplica(term, ++seq, e, T0))
+    },
+  }
+}
+
+const submitAll = (g: Game, step: Slot, who: number[], now: number): GameEvent[] =>
+  who.map((i) => ({ type: 'submit', by: g.players[i].id, step, drawing: mark(i, step === 'write' ? -1 : step), now }))
+
+describe('beats', () => {
+  const a = { ...announced(id(1), 1), peer: 'b' }
+
+  it('lets the higher term of a lineage win, whatever the order', () => {
+    const old = { ...announced(id(0), 0), peer: 'a' }
+    expect(beats(a, old, [id(0), id(1)])).toBe(true)
+    expect(beats(old, a, [id(0), id(1)])).toBe(false)
+  })
+
+  it('lets whoever comes first in the roster win at the same term, then the smaller peer id', () => {
+    const c = { ...announced(id(2), 1), peer: 'a' }
+    expect(beats(a, c, [id(0), id(1), id(2)])).toBe(true)
+    expect(beats(c, a, [id(0), id(1), id(2)])).toBe(false)
+    expect(beats(c, a, [])).toBe(true)
+    expect(beats(a, a, [])).toBe(false)
+  })
+
+  it('keeps a room code for the room opened first, whatever its term; a tie goes to the smaller lineage', () => {
+    const other = { ...announced(id(5), 0), lineage: M, openedAt: T0 + 1, peer: 'z' }
+    expect(beats(a, other, [])).toBe(true)
+    expect(beats(other, a, [])).toBe(false)
+    const twin = { ...other, openedAt: T0 }
+    expect(beats(a, twin, [])).toBe(true)
+    expect(beats(twin, a, [])).toBe(false)
+  })
+})
+
+describe('pickHost', () => {
+  const order = [id(0), id(1), id(2)]
+
+  it('has no host before anyone announces', () => {
+    expect(pickHost(new Map(), T0, order, null)).toBeNull()
+  })
+
+  it('ignores a host of a smaller term: the new host wins over the old one', () => {
+    const hosts = new Map([
+      ['old', announced(id(0), 0)],
+      ['new', announced(id(1), 1)],
+    ])
+    expect(pickHost(hosts, T0, order, null)).toBe('new')
+    expect(pickHost(hosts, T0, order, { lineage: L, term: 0 })).toBe('new')
+  })
+
+  it('never goes back to an older term of its lineage, even when that host is the only one left', () => {
+    const hosts = new Map([['old', announced(id(0), 0)]])
+    expect(pickHost(hosts, T0, order, { lineage: L, term: 1 })).toBeNull()
+  })
+
+  it('stops following a host silent for HOST_GRACE_MS', () => {
+    const hosts = new Map([['a', announced(id(0), 0)]])
+    expect(pickHost(hosts, T0 + HOST_GRACE_MS - 1, order, null)).toBe('a')
+    expect(pickHost(hosts, T0 + HOST_GRACE_MS, order, null)).toBeNull()
+  })
+
+  it('settles two hosts of one term by roster order, whatever order they were heard in', () => {
+    const b = announced(id(1), 1)
+    const c = announced(id(2), 1)
+    expect(pickHost(new Map([['c', c], ['b', b]]), T0, order, null)).toBe('b')
+    expect(pickHost(new Map([['b', b], ['c', c]]), T0, order, null)).toBe('b')
+  })
+
+  it('joins the room opened first when two rooms drew one code, and stays in its own once it has one', () => {
+    const newer = announced(id(7), 0, { lineage: M, openedAt: T0 + 5 })
+    const hosts = new Map([
+      ['newer', newer],
+      ['older', announced(id(0), 0)],
+    ])
+    expect(pickHost(hosts, T0, order, null)).toBe('older')
+    expect(pickHost(hosts, T0, order, { lineage: M, term: 0 })).toBe('newer')
+  })
+})
+
+describe('who takes over', () => {
+  const state = (list: Player[], oldHost = list[0].id): Holder => ({
+    state: { lineage: L, openedAt: T0, term: 0, host: oldHost, lobby: list, game: null },
+    seq: 0,
+  })
+
+  it('goes down the roster from the old host, skipping it and whoever is offline', () => {
+    const list = players(5).map((p, i) => (i === 1 || i === 3 ? { ...p, online: false } : p))
+    expect(successors(list, id(0))).toEqual([id(2), id(4)])
+    expect(successors(list, id(2))).toEqual([id(0), id(4)])
+  })
+
+  it('waits the grace, then RANK_MS more for each candidate ahead', () => {
+    expect([0, 1, 2].map(takeoverAfter)).toEqual([HOST_GRACE_MS, HOST_GRACE_MS + RANK_MS, HOST_GRACE_MS + 2 * RANK_MS])
+    const h = state(players(4).map((p, i) => (i === 1 ? { ...p, online: false } : p)))
+    // Candidates are p2 (rank 0) and p3 (rank 1); p1 is offline.
+    expect(shouldTakeOver(h, id(2), HOST_GRACE_MS - 1)).toBe(false)
+    expect(shouldTakeOver(h, id(2), HOST_GRACE_MS)).toBe(true)
+    expect(shouldTakeOver(h, id(3), HOST_GRACE_MS)).toBe(false)
+    expect(shouldTakeOver(h, id(3), HOST_GRACE_MS + RANK_MS)).toBe(true)
+  })
+
+  it('never picks an offline player or the old host, however long the silence', () => {
+    const h = state(players(4).map((p, i) => (i === 1 ? { ...p, online: false } : p)))
+    expect(shouldTakeOver(h, id(1), 10 * 60_000)).toBe(false)
+    expect(shouldTakeOver(h, id(0), 10 * 60_000)).toBe(false)
+  })
+
+  it('reads the candidates from the game once one runs, not from the lobby', () => {
+    const game = startGame(players(3), prompts(3), seconds, T0)
+    const h: Holder = { state: { lineage: L, openedAt: T0, term: 0, host: id(0), lobby: [players(1)[0]], game }, seq: 0 }
+    expect(playersOf(h.state)).toEqual(game.players)
+    expect(shouldTakeOver(h, id(1), HOST_GRACE_MS)).toBe(true)
+  })
+})
+
+describe('applyReplica', () => {
+  it('keeps the copy equal to the host\'s game through a whole game, event by event', () => {
+    const h = host(startGame(players(4), prompts(4), seconds, T0))
+    for (let step = 0; step < 4; step++) {
+      for (const e of submitAll(h.game, step, [0, 1, 2, 3], T0 + step)) {
+        h.apply(e)
+        expect(h.holder?.state.game).toEqual(h.game)
+      }
+    }
+    for (let i = 0; i < 25; i++) h.apply({ type: 'next' })
+    expect(h.game.phase).toBe('end')
+    expect(h.holder?.state.game).toEqual(h.game)
+  })
+
+  it('keeps step with ticks that fill blanks, and with presence', () => {
+    const h = host(startGame(players(3), prompts(3), seconds, T0))
+    h.apply({ type: 'presence', id: id(2), online: false, now: T0 + 1 })
+    h.apply({ type: 'submit', by: id(0), step: 0, drawing: mark(0, 0), now: T0 + 2 })
+    h.apply({ type: 'tick', now: T0 + 200_000 })
+    expect(h.holder?.state.game).toEqual(h.game)
+    expect((h.game as Extract<Game, { phase: 'step' }>).step).toBe(1)
+  })
+
+  it('asks for the whole state after a gap, an event of another term, or with no copy yet', () => {
+    const game = startGame(players(3), prompts(3), seconds, T0)
+    const state: HostState = { lineage: L, openedAt: T0, term: 1, host: id(0), lobby: game.players, game }
+    const holder = applyReplica(null, fullReplica(state, 7, T0))!
+    expect(holder).toEqual({ state, seq: 7 })
+    const tick = { type: 'tick', now: T0 } as const
+    expect(applyReplica(holder, eventReplica(1, 8, tick, T0))).toEqual({ state, seq: 8 })
+    expect(applyReplica(holder, eventReplica(1, 9, tick, T0))).toBeNull()
+    expect(applyReplica(holder, eventReplica(0, 8, tick, T0))).toBeNull()
+    expect(applyReplica(holder, eventReplica(2, 8, tick, T0))).toBeNull()
+    expect(applyReplica(null, eventReplica(1, 8, tick, T0))).toBeNull()
+    const lobby = applyReplica(null, fullReplica({ ...state, game: null }, 7, T0))
+    expect(applyReplica(lobby, eventReplica(1, 8, tick, T0))).toBeNull()
+  })
+
+  it('rebuilds a takeover from the copy it was taken from, the same as the new host, without the whole state', () => {
+    const h = host(startGame(players(4), prompts(4), seconds, T0))
+    for (const e of submitAll(h.game, 0, [0, 2], T0 + 1)) h.apply(e)
+    const copy = h.holder!
+    const me = players(4)[1]
+    const msg = resumeReplica(copy, me, T0 + 2, T0 + 12_000, mark(1, 0))
+    const wire = parseMsg(JSON.parse(JSON.stringify(msg)))
+    if (wire?.type !== 'replica') throw new Error('resume did not survive the wire')
+    expect(applyReplica(copy, wire)).toEqual({ state: resume(copy.state, me, T0 + 2, T0 + 12_000, mark(1, 0)), seq: 0 })
+    // A copy one event behind, or of another term, cannot rebuild it.
+    expect(applyReplica({ ...copy, seq: copy.seq - 1 }, wire)).toBeNull()
+    expect(applyReplica({ ...copy, state: { ...copy.state, term: 1 } }, wire)).toBeNull()
+    expect(applyReplica(null, wire)).toBeNull()
+  })
+})
+
+describe('resume', () => {
+  const me = players(4)[1]
+
+  it('takes the next term, with itself as host and the old host offline in its seat', () => {
+    const h = host(startGame(players(4), prompts(4), seconds, T0), 3)
+    const s = resume(h.holder!.state, me, T0, T0 + 20_000, null)
+    expect(s.term).toBe(4)
+    expect(s.host).toBe(me.id)
+    expect(s.lineage).toBe(L)
+    expect(s.openedAt).toBe(T0)
+    expect(s.game!.players.map((p) => [p.id, p.online])).toEqual([
+      [id(0), false],
+      [id(1), true],
+      [id(2), true],
+      [id(3), true],
+    ])
+  })
+
+  it('pauses the clock: each step gets the time that was left when the old host went quiet', () => {
+    const h = host(startGame(players(4), prompts(4), seconds, T0))
+    // Last heard 30 s into a 90 s step; taking over 12 s later.
+    const s = resume(h.holder!.state, me, T0 + 30_000, T0 + 42_000, null)
+    expect((s.game as Extract<Game, { phase: 'step' }>).endsAt).toBe(T0 + 42_000 + 60_000)
+    const late = resume(h.holder!.state, me, T0 + 95_000, T0 + 107_000, null)
+    expect((late.game as Extract<Game, { phase: 'step' }>).endsAt).toBe(T0 + 107_000)
+  })
+
+  it('pauses the write phase too', () => {
+    const h = host(startWrite(players(3), seconds, T0))
+    const s = resume(h.holder!.state, players(3)[1], T0 + 10_000, T0 + 25_000, null)
+    expect((s.game as Extract<Game, { phase: 'write' }>).endsAt).toBe(T0 + 25_000 + 50_000)
+  })
+
+  it('puts in its own page that went down with the old host', () => {
+    const h = host(startGame(players(4), prompts(4), seconds, T0))
+    for (const e of submitAll(h.game, 0, [0, 2, 3], T0 + 1)) h.apply(e)
+    const s = resume(h.holder!.state, me, T0 + 2, T0 + 12_000, mark(1, 0))
+    const g = s.game as Extract<Game, { phase: 'step' }>
+    // Everyone's page is in now, so the step moved on and the next holder sees p1's page.
+    expect(g.step).toBe(1)
+    expect(taskFor(g, id(2))).toMatchObject({ step: 1, show: { kind: 'drawing', drawing: mark(1, 0) } })
+  })
+
+  it('opens a lobby of its own when there was no game yet', () => {
+    const s = resume(openRoom(players(1)[0], T0, L), me, T0, T0 + 10_000, null)
+    expect(s).toEqual({ lineage: L, openedAt: T0, term: 1, host: me.id, lobby: [me], game: null })
+  })
+
+  // The plan: after taking over from a replica, the next step is what the original host would have computed.
+  it.each([
+    ['mid-step, the old host\'s page already in', [0, 2], 1],
+    ['mid-step, a page lost on its way to the old host', [0, 3], 2],
+    ['at the very end of a step', [0, 1, 2], 2],
+  ])('carries on exactly as the old host would have: %s', (_name, before, lost) => {
+    const n = 4
+    const original = host(startGame(players(n), prompts(n), seconds, T0))
+    for (let step = 0; step < 2; step++) for (const e of submitAll(original.game, step, [0, 1, 2, 3], T0 + step)) original.apply(e)
+    for (const e of submitAll(original.game, 2, before, T0 + 10)) original.apply(e)
+    // The old host (p0) goes. p1 takes over from its copy; player `lost` had handed in a page the copy never got.
+    let rebuilt = resume(original.holder!.state, players(n)[1], T0 + 10, T0 + 20_000, null).game!
+    let reference = reduce(original.game, { type: 'presence', id: id(0), online: false, now: T0 + 20_000 })
+    // Everyone else hands in (again) on both; the one whose page was lost resends it to the new host.
+    const rest = [1, 2, 3].filter((i) => !before.includes(i) || i === lost)
+    for (const e of submitAll(reference, 2, rest, T0 + 20_001)) {
+      reference = reduce(reference, e)
+      rebuilt = reduce(rebuilt, e)
+    }
+    const next = (g: Game) => g.players.map((p) => taskFor(g as Extract<Game, { phase: 'step' }>, p.id))
+    expect((rebuilt as Extract<Game, { phase: 'step' }>).step).toBe(3)
+    expect(next(rebuilt).map((t) => t && { ...t, endsAt: 0 })).toEqual(next(reference).map((t) => t && { ...t, endsAt: 0 }))
+    expect(rebuilt.players).toEqual(reference.players)
+    expect('chains' in rebuilt && rebuilt.chains).toEqual('chains' in reference && reference.chains)
+  })
+})
+
+describe('the old host coming back', () => {
+  it('steps down when it hears the host that took over, and the players ignore it', () => {
+    const order = players(4).map((p) => p.id)
+    const oldHost = { ...announced(id(0), 0), peer: 'a' }
+    const newHost = { ...announced(id(1), 1), peer: 'b' }
+    expect(beats(newHost, oldHost, order)).toBe(true)
+    const hosts = new Map([
+      ['a', announced(id(0), 0, { heard: T0 + 60_000 })],
+      ['b', announced(id(1), 1, { heard: T0 + 60_000 })],
+    ])
+    expect(pickHost(hosts, T0 + 60_000, order, { lineage: L, term: 1 })).toBe('b')
+  })
+
+  it('gets its own seat back as a player, with the same chain it held', () => {
+    const h = host(startGame(players(4), prompts(4), seconds, T0))
+    for (const e of submitAll(h.game, 0, [0, 1, 2, 3], T0 + 1)) h.apply(e)
+    const before = taskFor(h.game as Extract<Game, { phase: 'step' }>, id(0))
+    const s = resume(h.holder!.state, players(4)[1], T0 + 2, T0 + 12_000, null)
+    const back = reduce(s.game!, { type: 'presence', id: id(0), online: true, now: T0 + 70_000 }) as Extract<Game, { phase: 'step' }>
+    expect(back.players[0]).toEqual({ id: id(0), name: 'p0', online: true })
+    expect(taskFor(back, id(0))).toEqual({ ...before, endsAt: back.endsAt })
+  })
+})
+
+// The plan's second measure: what replicas cost over a 10-player game. Draw pages at T2's 90 s doodle (56.8 KB), guess pages
+// at the handwriting measured on the real canvas (GUESS_BYTES). Every message is counted once per receiver.
+describe('replica traffic for 10 players', () => {
+  const DRAW_BYTES = 56_800
+  const GUESS_BYTES = 9_000
+  const LIMIT = 30 * 1024 * 1024
+  const n = 10
+  const bytes = (msg: unknown) => new TextEncoder().encode(JSON.stringify(msg)).length
+
+  // A drawing whose JSON is `size` bytes or just over, made of 100-point strokes.
+  function sized(size: number): Drawing {
+    const drawing: Drawing = []
+    while (JSON.stringify(drawing).length < size) {
+      drawing.push({ color: 1, size: 1, erase: false, pts: Array.from({ length: 200 }, (_, i) => 100 + ((i * 37) % 900)) })
+    }
+    return drawing
+  }
+
+  function traffic(own: boolean) {
+    const list = players(n)
+    const draw = sized(DRAW_BYTES)
+    const guess = sized(GUESS_BYTES)
+    let total = 0
+    // The lobby: each hello changes the list, which goes to everyone already there.
+    for (let k = 2; k <= n; k++) {
+      const lobby = list.slice(0, k)
+      total += bytes(fullReplica({ lineage: L, openedAt: T0, term: 0, host: id(0), lobby, game: null }, 0, T0)) * (k - 1)
+    }
+    let seq = 0
+    let game = own ? startWrite(list, seconds, T0) : startGame(list, prompts(n), seconds, T0)
+    const state = (): HostState => ({ lineage: L, openedAt: T0, term: 0, host: id(0), lobby: list, game })
+    total += bytes(fullReplica(state(), seq, T0)) * (n - 1)
+    const send = (e: GameEvent) => {
+      const next = reduce(game, e)
+      if (next === game) return
+      game = next
+      total += bytes(eventReplica(0, ++seq, e, T0)) * (n - 1)
+    }
+    while (game.phase === 'write' || game.phase === 'step') {
+      const slot = slotOf(game)
+      const page = slot === 'write' || slot % 2 === 1 ? guess : draw
+      for (const p of list) send({ type: 'submit', by: p.id, step: slot, drawing: page, now: T0 })
+    }
+    while (game.phase !== 'end') send({ type: 'next' })
+    // A takeover at the end: every player says hello to the new host and gets the whole state.
+    const burst = bytes(fullReplica(state(), seq, T0)) * (n - 1)
+    return { total, burst }
+  }
+
+  it.each([
+    ['bank mode', false],
+    ['own prompts', true],
+  ])('stays under 30 MB in %s with every player holding a copy', (name, own) => {
+    const { total, burst } = traffic(own)
+    console.info(`${name}: replicas ${(total / 1024 / 1024).toFixed(1)} MB over a game; a takeover at the end sends ${(burst / 1024 / 1024).toFixed(1)} MB`)
+    expect(total).toBeLessThan(LIMIT)
+  })
+})

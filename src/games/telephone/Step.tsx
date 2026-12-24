@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useReducer, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import Canvas from './Canvas'
-import { loadDraft, saveDraft } from './draft'
+import { loadDraft, saveDraft, saveSent } from './draft'
 import { edit, type Drawing } from './drawing'
 import { slotOf, type Task } from './game'
 import Offline from './Offline'
@@ -19,8 +19,8 @@ type Props = {
   submitted: number
   /** Everyone in the game, to say who is offline while this phone waits. */
   players: readonly Player[]
-  /** A player's phone gives its room, so the unsent drawing survives a reload. The host has nothing to restore. */
-  room?: RoomCode
+  /** So the unsent drawing survives a reload, and a page handed in can be sent again to a host that takes over. */
+  room: RoomCode
   onSubmit: (drawing: Drawing) => void
 }
 
@@ -62,7 +62,7 @@ function Above({ task }: { task: Task }) {
 /** One step on one phone, or writing a prompt. Mount it with `key={slotOf(task)}` so each starts with a clean canvas. */
 export default function Step({ task, submitted, players, room, onSubmit }: Props) {
   const slot = slotOf(task)
-  const [drawing, dispatch] = useReducer(edit, room, (r) => (r ? loadDraft(r, slot) : []))
+  const [drawing, dispatch] = useReducer(edit, room, (r) => loadDraft(r, slot))
   const [color, setColor] = useState(0)
   const [size, setSize] = useState(1)
   const [erase, setErase] = useState(false)
@@ -76,11 +76,12 @@ export default function Step({ task, submitted, players, room, onSubmit }: Props
   function submit() {
     if (sent) return
     setSent(true)
+    saveSent(room, slot, drawing)
     onSubmit(drawing)
   }
 
   useEffect(() => {
-    if (room) saveDraft(room, slot, drawing)
+    saveDraft(room, slot, drawing)
   }, [room, slot, drawing])
 
   // Time up hands in whatever is on the canvas, blank included.

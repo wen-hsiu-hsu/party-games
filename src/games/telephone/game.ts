@@ -62,11 +62,13 @@ export function pickWords(words: readonly string[], count: number, random = Math
   return pool.slice(0, count)
 }
 
+/** 1 when every prompt was written by hand, 0 for the word bank: the one rule that sets a game's shift. */
+export const shiftOf = (prompts: readonly Prompt[]): number => (prompts.every((p) => p.kind === 'hand') ? 1 : 0)
+
 /** `prompts[i]` is the prompt of player i's chain. Hand-written prompts shift the rotation by one. */
 export function startGame(players: Player[], prompts: Prompt[], seconds: Seconds, now: number): Game {
   const chains = players.map((p, i): Chain => ({ owner: p.id, prompt: prompts[i], pages: [] }))
-  const shift = prompts.every((p) => p.kind === 'hand') ? 1 : 0
-  return { phase: 'step', players, chains, seconds, step: 0, shift, endsAt: now + seconds.draw * 1000 }
+  return { phase: 'step', players, chains, seconds, step: 0, shift: shiftOf(prompts), endsAt: now + seconds.draw * 1000 }
 }
 
 /** Writing takes as long as a guess step. */
