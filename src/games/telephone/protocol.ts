@@ -68,8 +68,8 @@ export type EndMsg = { type: 'end'; term: number }
 export type LobbyMsg = { type: 'lobby'; term: number }
 
 /**
- * Host to every player: a copy of its state, kept for a handover and never shown. `seq` numbers the events of one term,
- * so a player notices one it missed. `at` is the host's clock when it sent this.
+ * Host to the players in line to take over (HOLDERS in host.ts): a copy of its state, kept for a handover and never shown.
+ * `seq` numbers the events of one term, so a player notices one it missed. `at` is the host's clock when it sent this.
  * `resume` is a new host telling how it took over from the copy numbered `base` of the term before (host.ts `resume`).
  */
 export type ReplicaMsg =

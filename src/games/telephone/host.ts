@@ -27,7 +27,7 @@ export type Lineage = string & { readonly __brand: 'Lineage' }
 export type HostInfo = { term: number; lineage: Lineage; openedAt: number; playerId: PlayerId }
 
 /**
- * What the host keeps, and what every player holds a copy of so that any of them can carry on.
+ * What the host keeps, and what the players in line to take over hold a copy of (see HOLDERS).
  * `host` is the player who is host in `term`. `lobby` is the lobby list, host first; `game` is null in the lobby.
  * A game's `endsAt` is on the host's clock.
  */
@@ -91,12 +91,26 @@ export function successors(players: readonly Player[], old: PlayerId): PlayerId[
   return players.filter((p) => p.online && p.id !== old).map((p) => p.id)
 }
 
+/**
+ * How many players get the host's replicas, and the only ones who can take over: the first candidates in line. A copy for
+ * every player of a 10-player game came to 29.9 MB (bank) and 30.9 MB (own prompts), counted with 90 s doodles and
+ * 10-character guesses, over the plan's 30 MB. If the host and both of them go at once, nobody can take over.
+ */
+export const HOLDERS = 2
+
+/** The players the host `old` sends replicas to, in the order they take over. */
+export const holdersOf = (players: readonly Player[], old: PlayerId): PlayerId[] => successors(players, old).slice(0, HOLDERS)
+
 /** How long candidate `rank` waits in silence: the grace, plus RANK_MS for each candidate ahead of it. */
 export const takeoverAfter = (rank: number): number => HOST_GRACE_MS + rank * RANK_MS
 
-/** True when `self` takes over from the host its copy came from, after `silent` ms without a word from any host. */
-export function shouldTakeOver(h: Holder, self: PlayerId, silent: number): boolean {
-  const rank = successors(playersOf(h.state), h.state.host).indexOf(self)
+/**
+ * True when `self` takes over from the host its copy came from, after `silent` ms without a word from any host.
+ * `players` is the newest list the host sent, not the copy's: a player whose copy went stale after it stopped being a
+ * holder must not count itself in line.
+ */
+export function shouldTakeOver(h: Holder, players: readonly Player[], self: PlayerId, silent: number): boolean {
+  const rank = holdersOf(players, h.state.host).indexOf(self)
   return rank !== -1 && silent >= takeoverAfter(rank)
 }
 

@@ -36,6 +36,7 @@ type Play = { kind: 'step'; task: Task; submitted: number; n: number } | { kind:
 type Lobby = readonly Player[] | 'full' | 'started'
 
 const SLOW_MS = 15_000
+const SYNC_MS = 1000
 const CHECK_MS = 500
 
 type Props = {
@@ -60,6 +61,8 @@ export default function Join({ net, self, code, online, onTakeOver, onLeave }: P
   // The copy of the host's state, the term already followed, and when the last host followed was last heard (this phone's
   // clock) with its own clock then. They outlast a reconnect.
   const holderRef = useRef<Holder | null>(null)
+  // The newest list the host sent. Who is in line to take over is read from it, not from the copy.
+  const playersRef = useRef<readonly Player[] | null>(null)
   const seenRef = useRef<Seen | null>(null)
   const lastRef = useRef<{ heard: number; at: number } | null>(null)
   const tasksRef = useRef(0)
@@ -73,11 +76,13 @@ export default function Join({ net, self, code, online, onTakeOver, onLeave }: P
     // Coming back online, give the host a whole grace to be heard again before anyone counts its silence.
     if (lastRef.current) lastRef.current = { ...lastRef.current, heard: Date.now() }
     const hello = (to: string) => net.send({ type: 'hello', playerId: self.id, name: self.name }, to)
-    // A page with no copy, or one that fell behind, asks its host for the whole state once, until it comes.
-    let syncing = false
+    // A page with no copy, or one that fell behind, asks its host for the whole state. Only a holder is answered, so one
+    // that is not yet may ask again once it is.
+    let askedAt = 0
     const sync = (to: string) => {
-      if (syncing) return
-      syncing = true
+      const now = Date.now()
+      if (now - askedAt < SYNC_MS) return
+      askedAt = now
       net.send({ type: 'sync' }, to)
     }
     // Follows the best host in earshot. A new one gets a hello, which brings back its roster, its state and our task.
@@ -93,7 +98,6 @@ export default function Join({ net, self, code, online, onTakeOver, onLeave }: P
       seenRef.current = { lineage, term }
       setLobby((l) => (typeof l === 'string' ? null : l))
       hello(next)
-      syncing = false
       if (!holderRef.current) sync(next)
     }
     const offMessage = net.onMessage((msg, from) => {
@@ -113,6 +117,7 @@ export default function Join({ net, self, code, online, onTakeOver, onLeave }: P
       lastRef.current = { heard: now, at }
       switch (msg.type) {
         case 'roster':
+          playersRef.current = msg.players
           setLobby((l) => (typeof l === 'string' ? l : msg.players))
           break
         case 'full':
@@ -157,7 +162,6 @@ export default function Join({ net, self, code, online, onTakeOver, onLeave }: P
           break
         case 'replica': {
           holderRef.current = applyReplica(holderRef.current, msg)
-          if (msg.kind === 'full') syncing = false
           if (!holderRef.current) sync(from)
           // A lobby has no step to come back to, so whatever this tab kept from the last game goes.
           if (msg.kind === 'full' && msg.state.game === null) clearDraft(code)
@@ -176,7 +180,7 @@ export default function Join({ net, self, code, online, onTakeOver, onLeave }: P
       const last = lastRef.current
       setAway(last !== null && (followed === null || now - hosts.get(followed)!.heard >= QUIET_MS))
       const holder = holderRef.current
-      if (followed !== null || !last || !holder || !shouldTakeOver(holder, self.id, now - last.heard)) return
+      if (followed !== null || !last || !holder || !shouldTakeOver(holder, playersRef.current ?? playersOf(holder.state), self.id, now - last.heard)) return
       const me: Player = { id: self.id, name: self.name, online: true }
       const g = holder.state.game
       const page = g?.phase === 'step' || g?.phase === 'write' ? loadSent(code, slotOf(g)) : null

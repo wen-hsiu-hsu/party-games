@@ -6,6 +6,8 @@ import {
   beats,
   eventReplica,
   fullReplica,
+  HOLDERS,
+  holdersOf,
   HOST_GRACE_MS,
   openRoom,
   pickHost,
@@ -160,24 +162,40 @@ describe('who takes over', () => {
   it('waits the grace, then RANK_MS more for each candidate ahead', () => {
     expect([0, 1, 2].map(takeoverAfter)).toEqual([HOST_GRACE_MS, HOST_GRACE_MS + RANK_MS, HOST_GRACE_MS + 2 * RANK_MS])
     const h = state(players(4).map((p, i) => (i === 1 ? { ...p, online: false } : p)))
+    const list = playersOf(h.state)
     // Candidates are p2 (rank 0) and p3 (rank 1); p1 is offline.
-    expect(shouldTakeOver(h, id(2), HOST_GRACE_MS - 1)).toBe(false)
-    expect(shouldTakeOver(h, id(2), HOST_GRACE_MS)).toBe(true)
-    expect(shouldTakeOver(h, id(3), HOST_GRACE_MS)).toBe(false)
-    expect(shouldTakeOver(h, id(3), HOST_GRACE_MS + RANK_MS)).toBe(true)
+    expect(shouldTakeOver(h, list, id(2), HOST_GRACE_MS - 1)).toBe(false)
+    expect(shouldTakeOver(h, list, id(2), HOST_GRACE_MS)).toBe(true)
+    expect(shouldTakeOver(h, list, id(3), HOST_GRACE_MS)).toBe(false)
+    expect(shouldTakeOver(h, list, id(3), HOST_GRACE_MS + RANK_MS)).toBe(true)
   })
 
   it('never picks an offline player or the old host, however long the silence', () => {
     const h = state(players(4).map((p, i) => (i === 1 ? { ...p, online: false } : p)))
-    expect(shouldTakeOver(h, id(1), 10 * 60_000)).toBe(false)
-    expect(shouldTakeOver(h, id(0), 10 * 60_000)).toBe(false)
+    const list = playersOf(h.state)
+    expect(shouldTakeOver(h, list, id(1), 10 * 60_000)).toBe(false)
+    expect(shouldTakeOver(h, list, id(0), 10 * 60_000)).toBe(false)
   })
 
   it('reads the candidates from the game once one runs, not from the lobby', () => {
     const game = startGame(players(3), prompts(3), seconds, T0)
     const h: Holder = { state: { lineage: L, openedAt: T0, term: 0, host: id(0), lobby: [players(1)[0]], game }, seq: 0 }
     expect(playersOf(h.state)).toEqual(game.players)
-    expect(shouldTakeOver(h, id(1), HOST_GRACE_MS)).toBe(true)
+    expect(shouldTakeOver(h, playersOf(h.state), id(1), HOST_GRACE_MS)).toBe(true)
+  })
+
+  it('lets only the first HOLDERS candidates take over, whoever is offline ahead of them', () => {
+    expect(HOLDERS).toBe(2)
+    const list = players(6)
+    expect(holdersOf(list, id(0))).toEqual([id(1), id(2)])
+    expect(holdersOf(list, id(2))).toEqual([id(0), id(1)])
+    const someOffline = list.map((p, i) => (i === 1 ? { ...p, online: false } : p))
+    expect(holdersOf(someOffline, id(0))).toEqual([id(2), id(3)])
+    const h = state(list)
+    for (const third of [3, 4, 5]) expect(shouldTakeOver(h, list, id(third), 10 * 60_000)).toBe(false)
+    // A holder that left makes room for the next in line, by the newest list and not by an older copy's.
+    expect(shouldTakeOver(h, someOffline, id(3), HOST_GRACE_MS + RANK_MS)).toBe(true)
+    expect(shouldTakeOver(h, list, id(3), HOST_GRACE_MS + RANK_MS)).toBe(false)
   })
 })
 
@@ -335,10 +353,13 @@ describe('the old host coming back', () => {
 })
 
 // The plan's second measure: what replicas cost over a 10-player game. Draw pages at T2's 90 s doodle (56.8 KB), guess pages
-// at the handwriting measured on the real canvas (GUESS_BYTES). Every message is counted once per receiver.
+// at handwriting drawn on the real canvas, one pointer move per frame: a 3-character word (24 strokes, 308 points) came to
+// 3,463 bytes and a 10-character sentence (80 strokes, 990 points) to 11,286 bytes, so every guess page here is the larger.
+// Every message is counted once per receiver. With a copy for all 9 other players this came to 29.9 MB (bank) and 30.9 MB
+// (own prompts), so the replicas go to HOLDERS players only.
 describe('replica traffic for 10 players', () => {
   const DRAW_BYTES = 56_800
-  const GUESS_BYTES = 9_000
+  const GUESS_BYTES = 11_300
   const LIMIT = 30 * 1024 * 1024
   const n = 10
   const bytes = (msg: unknown) => new TextEncoder().encode(JSON.stringify(msg)).length
@@ -352,25 +373,26 @@ describe('replica traffic for 10 players', () => {
     return drawing
   }
 
-  function traffic(own: boolean) {
+  /** `receivers` players get every replica (the others in the room, or just the holders). */
+  function traffic(own: boolean, receivers: number) {
     const list = players(n)
     const draw = sized(DRAW_BYTES)
     const guess = sized(GUESS_BYTES)
     let total = 0
-    // The lobby: each hello changes the list, which goes to everyone already there.
+    // The lobby: each hello changes the list, which goes to the receivers already there.
     for (let k = 2; k <= n; k++) {
       const lobby = list.slice(0, k)
-      total += bytes(fullReplica({ lineage: L, openedAt: T0, term: 0, host: id(0), lobby, game: null }, 0, T0)) * (k - 1)
+      total += bytes(fullReplica({ lineage: L, openedAt: T0, term: 0, host: id(0), lobby, game: null }, 0, T0)) * Math.min(k - 1, receivers)
     }
     let seq = 0
     let game = own ? startWrite(list, seconds, T0) : startGame(list, prompts(n), seconds, T0)
     const state = (): HostState => ({ lineage: L, openedAt: T0, term: 0, host: id(0), lobby: list, game })
-    total += bytes(fullReplica(state(), seq, T0)) * (n - 1)
+    total += bytes(fullReplica(state(), seq, T0)) * receivers
     const send = (e: GameEvent) => {
       const next = reduce(game, e)
       if (next === game) return
       game = next
-      total += bytes(eventReplica(0, ++seq, e, T0)) * (n - 1)
+      total += bytes(eventReplica(0, ++seq, e, T0)) * receivers
     }
     while (game.phase === 'write' || game.phase === 'step') {
       const slot = slotOf(game)
@@ -378,17 +400,19 @@ describe('replica traffic for 10 players', () => {
       for (const p of list) send({ type: 'submit', by: p.id, step: slot, drawing: page, now: T0 })
     }
     while (game.phase !== 'end') send({ type: 'next' })
-    // A takeover at the end: every player says hello to the new host and gets the whole state.
-    const burst = bytes(fullReplica(state(), seq, T0)) * (n - 1)
+    // A new holder asks for the whole state at the end of the game.
+    const burst = bytes(fullReplica(state(), seq, T0))
     return { total, burst }
   }
 
   it.each([
     ['bank mode', false],
     ['own prompts', true],
-  ])('stays under 30 MB in %s with every player holding a copy', (name, own) => {
-    const { total, burst } = traffic(own)
-    console.info(`${name}: replicas ${(total / 1024 / 1024).toFixed(1)} MB over a game; a takeover at the end sends ${(burst / 1024 / 1024).toFixed(1)} MB`)
+  ])('stays under 30 MB in %s with replicas for HOLDERS players', (name, own) => {
+    const all = traffic(own, n - 1)
+    const { total, burst } = traffic(own, HOLDERS)
+    const mb = (b: number) => (b / 1024 / 1024).toFixed(1)
+    console.info(`${name}: replicas ${mb(total)} MB to ${HOLDERS} holders over a game (${mb(all.total)} MB to all ${n - 1}); one whole state ${mb(burst)} MB`)
     expect(total).toBeLessThan(LIMIT)
   })
 })

@@ -21,7 +21,7 @@ import {
   type GameEvent,
   type Prompt,
 } from './game'
-import { BEAT_MS, beats, eventReplica, fullReplica, HOST_GRACE_MS, type HostState } from './host'
+import { BEAT_MS, beats, eventReplica, fullReplica, HOST_GRACE_MS, holdersOf, type HostState } from './host'
 import type { Net } from './net'
 import { addHello, MAX_PLAYERS, MIN_PLAYERS, newRoster, removePeer, type Player, type PlayerId, type Roster } from './player'
 import type { Msg, ReplicaMsg } from './protocol'
@@ -87,8 +87,19 @@ export default function Lobby({ net, self, code, online, init, resumed, onStepDo
     const rosterMsg = (): Msg => ({ type: 'roster', term, players: [...(gameRef.current?.players ?? roster.players)] })
     const announce = (to?: string) => net.send({ type: 'host', term, lineage, openedAt, playerId: me.id, at: Date.now() }, to)
     const state = (): HostState => ({ lineage, openedAt, term, host: me.id, lobby: [...roster.players], game: gameRef.current })
-    // The whole state, to one peer or to everyone. It does not move the event count: a player's copy then takes the next event.
-    const sendState = (to?: string) => net.send(fullReplica(state(), seqRef.current, Date.now()), to)
+    // Replicas go only to the players in line to take over (HOLDERS), and by the list as it is now. One that is just
+    // becoming a holder has no copy yet; it sees a gap and asks for the whole state.
+    const holders = () => holdersOf(gameRef.current?.players ?? roster.players, me.id)
+    const toHolders = (msg: Msg) => {
+      const ids = holders()
+      for (const [peer, owner] of roster.peers) if (ids.includes(owner)) net.send(msg, peer)
+    }
+    // The whole state, to one peer or to the holders. It does not move the event count: a player's copy then takes the next event.
+    const sendState = (to?: string) => {
+      const msg = fullReplica(state(), seqRef.current, Date.now())
+      if (to) net.send(msg, to)
+      else toHolders(msg)
+    }
 
     // Takes the roster the callback computed. Tells the screen and everyone in the room when the list itself changed.
     const update = (next: Roster): boolean => {
@@ -141,7 +152,7 @@ export default function Lobby({ net, self, code, online, init, resumed, onStepDo
       const now = Date.now()
       // Players copy the game through the same reducer: an event is enough, and a submit carries just its page.
       if (e.type === 'start') sendState()
-      else net.send(eventReplica(term, ++seqRef.current, e, now))
+      else toHolders(eventReplica(term, ++seqRef.current, e, now))
       const was = prev?.phase === 'write' || prev?.phase === 'step' ? slotOf(prev) : null
       if (e.type === 'presence') {
         net.send(rosterMsg())
@@ -158,6 +169,7 @@ export default function Lobby({ net, self, code, online, init, resumed, onStepDo
     const ticker = setInterval(() => apply({ type: 'tick', now: Date.now() }), TICK_MS)
     // Silence is how players tell that a host is gone, so say something at least every BEAT_MS.
     announce()
+    // To everyone, because the new holders are not known until they say hello; only a holder of the old copy can use it.
     if (resumedRef.current) net.send(resumedRef.current)
     resumedRef.current = null
     const beat = setInterval(announce, BEAT_MS)
@@ -201,7 +213,8 @@ export default function Lobby({ net, self, code, online, init, resumed, onStepDo
         probing?.()
         probing = null
       } else if (msg.type === 'sync') {
-        if (roster.peers.has(from)) sendState(from)
+        const owner = roster.peers.get(from)
+        if (owner && holders().includes(owner)) sendState(from)
       } else if (msg.type === 'hello') {
         const g = gameRef.current
         if (g) {
