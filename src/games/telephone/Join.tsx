@@ -123,10 +123,11 @@ export default function Join({ self, code, online, onLeave }: Props) {
   useEffect(() => {
     if (!online) return
     const onVisible = () => {
-      if (document.visibilityState !== 'visible' || hostRef.current === null) return
+      if (document.visibilityState !== 'visible') return
       pending.current?.()
       pending.current = probeHost({
-        ping: () => netRef.current?.send({ type: 'ping' }, hostRef.current!),
+        host: hostRef.current,
+        ping: (host) => netRef.current?.send({ type: 'ping' }, host),
         after: (fn, ms) => {
           const timer = setTimeout(fn, ms)
           return () => clearTimeout(timer)

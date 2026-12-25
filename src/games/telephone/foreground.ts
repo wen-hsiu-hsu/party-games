@@ -7,8 +7,10 @@ export const PONG_MS = 2000
 
 /** The three things the check needs from the page, passed in so a test can stand in for each. */
 export type Probe = {
+  /** The host as the page knows it now, or null when it knows none (then there is nobody to ping, and the page reloads). */
+  host: string | null
   /** Sends `ping` to the host. */
-  ping(): void
+  ping(host: string): void
   /** Runs `fn` after `ms`; the function it returns cancels that. */
   after(fn: () => void, ms: number): () => void
   reload(): void
@@ -17,6 +19,6 @@ export type Probe = {
 /** Pings the host and reloads the page unless the host answers within `PONG_MS`. Returns what to call when the `pong` arrives. */
 export function probeHost(env: Probe): () => void {
   const cancel = env.after(env.reload, PONG_MS)
-  env.ping()
+  if (env.host !== null) env.ping(env.host)
   return cancel
 }
