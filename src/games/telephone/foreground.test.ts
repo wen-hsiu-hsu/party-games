@@ -8,11 +8,10 @@ afterEach(() => vi.useRealTimers())
  * A phone that just came back to the foreground, talking to a host that answers a ping after `latency` ms,
  * or never when `latency` is null (the connection iOS dropped while the phone was locked).
  */
-function comeBack(latency: number | null, host: string | null = 'host') {
+function comeBack(latency: number | null) {
   const log = { pings: 0, reloads: 0, order: [] as string[] }
   let pong: (() => void) | null = null
   const env: Probe = {
-    host,
     ping: () => {
       log.pings++
       log.order.push('ping')
@@ -55,14 +54,6 @@ describe('coming back to the foreground', () => {
     const log = comeBack(PONG_MS + 1)
     vi.advanceTimersByTime(PONG_MS * 5)
     expect(log).toMatchObject({ pings: 1, reloads: 1 })
-  })
-
-  it('reloads after PONG_MS without pinging when no host is known', () => {
-    const log = comeBack(null, null)
-    vi.advanceTimersByTime(PONG_MS - 1)
-    expect(log).toMatchObject({ pings: 0, reloads: 0 })
-    vi.advanceTimersByTime(1)
-    expect(log).toMatchObject({ pings: 0, reloads: 1 })
   })
 
   it('pings first and reloads only after that', () => {

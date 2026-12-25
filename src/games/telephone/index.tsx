@@ -1,12 +1,15 @@
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { ChevronLeft } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router'
 import { Button } from '@/components/ui/button'
+import { openRoom, type HostState } from './host'
 import Join from './Join'
 import Lobby from './Lobby'
 import NameForm from './NameForm'
+import { createNet } from './net'
 import { getPlayerId, loadName, type Player } from './player'
-import { parseRoomCode } from './roomCode'
+import type { ReplicaMsg } from './protocol'
+import { parseRoomCode, randomRoomCode, type RoomCode } from './roomCode'
 
 function subscribeOnline(onChange: () => void) {
   window.addEventListener('online', onChange)
@@ -19,12 +22,11 @@ function subscribeOnline(onChange: () => void) {
 
 const getOnline = () => navigator.onLine
 
-type View = 'menu' | 'host'
-
 export default function Telephone() {
   const online = useSyncExternalStore(subscribeOnline, getOnline)
   const [params, setParams] = useSearchParams()
-  const [view, setView] = useState<View>('menu')
+  // True on the page that tapped 開房, until it leaves. A reload forgets it, so a reloaded host comes back as a player.
+  const [opened, setOpened] = useState(false)
   const [name, setName] = useState(loadName)
   const [id] = useState(getPlayerId)
   const [editing, setEditing] = useState(false)
@@ -45,19 +47,84 @@ export default function Telephone() {
 
   const self: Player = { id, name, online: true }
 
-  // The URL is the source of truth for a player, so a reload or a scanned QR lands in the same room.
+  // The URL is the source of truth for the room, the host's included, so a reload or a scanned QR lands in the same room.
   const room = parseRoomCode(params.get('room') ?? '')
-  if (room) return <Join self={self} code={room} online={online} onLeave={() => setParams({}, { replace: true })} />
-  if (view === 'host') return <Lobby self={self} online={online} onClose={() => setView('menu')} />
+  const enter = (code: RoomCode) => setParams({ room: code }, { replace: true })
+  if (room) {
+    return (
+      <Room
+        self={self}
+        code={room}
+        online={online}
+        opened={opened}
+        onRecode={() => enter(randomRoomCode())}
+        onLeave={() => {
+          setOpened(false)
+          setParams({}, { replace: true })
+        }}
+      />
+    )
+  }
 
   return (
     <Menu
       online={online}
       name={name}
       onEditName={() => setEditing(true)}
-      onHost={() => setView('host')}
-      onJoin={(code) => setParams({ room: code }, { replace: true })}
+      onHost={() => {
+        setOpened(true)
+        enter(randomRoomCode())
+      }}
+      onJoin={enter}
     />
+  )
+}
+
+/** A host starts from a state; one that took over also has the replica that tells the players how to rebuild it. */
+type Role = { kind: 'player' } | { kind: 'host'; state: HostState; resumed: ReplicaMsg | null }
+
+type RoomProps = {
+  self: Player
+  code: RoomCode
+  online: boolean
+  /** This page opened the room, so it starts as its host. */
+  opened: boolean
+  onRecode: () => void
+  onLeave: () => void
+}
+
+/**
+ * One room and one connection, whatever this page's role. The page that opened the room starts as host; any other, a
+ * reloaded host included, starts as a player. A player takes over when its host goes quiet and a host that hears a better
+ * one steps down, both without leaving the room. `data-role` says which this page is.
+ */
+function Room({ self, code, online, opened, onRecode, onLeave }: RoomProps) {
+  const [net] = useState(createNet)
+  const [role, setRole] = useState<Role>(() => (opened ? { kind: 'host', state: openRoom(self, Date.now()), resumed: null } : { kind: 'player' }))
+  useEffect(() => {
+    if (!online) return
+    net.open(code)
+    return () => net.close()
+  }, [net, code, online])
+
+  return (
+    <div className="contents" data-role={role.kind} data-term={role.kind === 'host' ? role.state.term : undefined}>
+      {role.kind === 'host' ? (
+        <Lobby
+          net={net}
+          self={self}
+          code={code}
+          online={online}
+          init={role.state}
+          resumed={role.resumed}
+          onStepDown={() => setRole({ kind: 'player' })}
+          onRecode={onRecode}
+          onClose={onLeave}
+        />
+      ) : (
+        <Join net={net} self={self} code={code} online={online} onTakeOver={(state, resumed) => setRole({ kind: 'host', state, resumed })} onLeave={onLeave} />
+      )}
+    </div>
   )
 }
 
@@ -66,7 +133,7 @@ type MenuProps = {
   name: string
   onEditName: () => void
   onHost: () => void
-  onJoin: (code: string) => void
+  onJoin: (code: RoomCode) => void
 }
 
 function Menu({ online, name, onEditName, onHost, onJoin }: MenuProps) {

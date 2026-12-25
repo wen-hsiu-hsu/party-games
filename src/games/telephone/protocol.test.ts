@@ -1,26 +1,23 @@
 import { describe, expect, it } from 'vitest'
+import { reduce, startGame, startWrite, type Game } from './game'
+import type { HostState, Lineage } from './host'
 import { MAX_NAME, MAX_PLAYERS, type Player, type PlayerId } from './player'
-import { olderHost, parseMsg, pickHost } from './protocol'
+import { parseMsg } from './protocol'
 
 const pid = (n: number) => n.toString(16).padStart(16, '0') as PlayerId
 const wire = (n: number, name = `p${n}`, online = true) => ({ id: pid(n), name, online })
 const crowd = (n: number) => Array.from({ length: n }, (_, i) => wire(i))
 
+const lineage = '0123456789abcdef' as Lineage
+const host = { type: 'host', term: 0, lineage, openedAt: 1_700_000_000_000, playerId: pid(1), at: 1_700_000_000_500 }
+
 describe('parseMsg', () => {
   it('accepts a host announcement', () => {
-    expect(parseMsg({ type: 'host', term: 0, openedAt: 1_700_000_000_000 })).toEqual({
-      type: 'host',
-      term: 0,
-      openedAt: 1_700_000_000_000,
-    })
+    expect(parseMsg(host)).toEqual(host)
   })
 
   it('drops fields it does not know', () => {
-    expect(parseMsg({ type: 'host', term: 2, openedAt: 5, extra: 'x' })).toEqual({
-      type: 'host',
-      term: 2,
-      openedAt: 5,
-    })
+    expect(parseMsg({ ...host, term: 2, extra: 'x' })).toEqual({ ...host, term: 2 })
   })
 
   it.each([
@@ -30,39 +27,26 @@ describe('parseMsg', () => {
     ['a number', 7],
     ['an array', ['host', 0, 1]],
     ['an empty object', {}],
-    ['an unknown type', { type: 'nope', term: 0, openedAt: 1 }],
+    ['an unknown type', { ...host, type: 'nope' }],
     ['a host message with a hello body', { type: 'host', playerId: pid(1), name: 'a' }],
-    ['a missing type', { term: 0, openedAt: 1 }],
-    ['a missing term', { type: 'host', openedAt: 1 }],
-    ['a missing openedAt', { type: 'host', term: 0 }],
-    ['a NaN term', { type: 'host', term: NaN, openedAt: 1 }],
-    ['an infinite openedAt', { type: 'host', term: 0, openedAt: Infinity }],
-    ['a negative term', { type: 'host', term: -1, openedAt: 1 }],
-    ['a negative openedAt', { type: 'host', term: 0, openedAt: -1 }],
-    ['a fractional term', { type: 'host', term: 0.5, openedAt: 1 }],
-    ['a fractional openedAt', { type: 'host', term: 0, openedAt: 1.5 }],
-    ['a string term', { type: 'host', term: '0', openedAt: 1 }],
+    ['a missing type', { ...host, type: undefined }],
+    ['a missing term', { ...host, term: undefined }],
+    ['a missing openedAt', { ...host, openedAt: undefined }],
+    ['a missing clock', { ...host, at: undefined }],
+    ['a missing lineage', { ...host, lineage: undefined }],
+    ['a short lineage', { ...host, lineage: '0123' }],
+    ['an uppercase lineage', { ...host, lineage: '0123456789ABCDEF' }],
+    ['a missing player id', { ...host, playerId: undefined }],
+    ['a bad player id', { ...host, playerId: 'host' }],
+    ['a NaN term', { ...host, term: NaN }],
+    ['an infinite openedAt', { ...host, openedAt: Infinity }],
+    ['a negative term', { ...host, term: -1 }],
+    ['a negative openedAt', { ...host, openedAt: -1 }],
+    ['a fractional term', { ...host, term: 0.5 }],
+    ['a fractional openedAt', { ...host, openedAt: 1.5 }],
+    ['a string term', { ...host, term: '0' }],
   ])('returns null for %s', (_name, raw) => {
     expect(parseMsg(raw)).toBeNull()
-  })
-})
-
-describe('olderHost', () => {
-  it('prefers the host that opened first', () => {
-    expect(olderHost({ openedAt: 1, peer: 'z' }, { openedAt: 2, peer: 'a' })).toBe(true)
-    expect(olderHost({ openedAt: 2, peer: 'a' }, { openedAt: 1, peer: 'z' })).toBe(false)
-  })
-
-  it('breaks a tie with the smaller peer id, so both sides agree', () => {
-    const a = { openedAt: 5, peer: 'aaa' }
-    const b = { openedAt: 5, peer: 'bbb' }
-    expect(olderHost(a, b)).toBe(true)
-    expect(olderHost(b, a)).toBe(false)
-  })
-
-  it('does not prefer a host over itself', () => {
-    const a = { openedAt: 5, peer: 'aaa' }
-    expect(olderHost(a, a)).toBe(false)
   })
 })
 
@@ -187,47 +171,9 @@ describe('ping and pong', () => {
     expect(parseMsg({ type: 'ping', extra: 1 })).toEqual({ type: 'ping' })
   })
 
-  it('accepts a pong with a term', () => {
-    expect(parseMsg({ type: 'pong', term: 3 })).toEqual({ type: 'pong', term: 3 })
-  })
-
-  it.each([
-    ['a pong without a term', { type: 'pong' }],
-    ['a pong with a negative term', { type: 'pong', term: -1 }],
-    ['a pong with a string term', { type: 'pong', term: '0' }],
-  ])('returns null for %s', (_name, raw) => {
-    expect(parseMsg(raw)).toBeNull()
-  })
-})
-
-describe('pickHost', () => {
-  it('has no host before anyone announces', () => {
-    expect(pickHost(new Map())).toBeNull()
-  })
-
-  it('follows the oldest announced host', () => {
-    expect(
-      pickHost(
-        new Map([
-          ['late', 30],
-          ['early', 10],
-          ['mid', 20],
-        ]),
-      ),
-    ).toBe('early')
-  })
-
-  it('breaks a tie the same way regardless of arrival order', () => {
-    const forward = new Map([
-      ['aaa', 10],
-      ['bbb', 10],
-    ])
-    const backward = new Map([
-      ['bbb', 10],
-      ['aaa', 10],
-    ])
-    expect(pickHost(forward)).toBe('aaa')
-    expect(pickHost(backward)).toBe('aaa')
+  it('accepts a pong, which any page sends back, so it carries nothing', () => {
+    expect(parseMsg({ type: 'pong' })).toEqual({ type: 'pong' })
+    expect(parseMsg({ type: 'pong', term: 3 })).toEqual({ type: 'pong' })
   })
 })
 
@@ -329,7 +275,7 @@ describe('game messages', () => {
 })
 
 describe('review messages', () => {
-  const review = { type: 'review', term: 0, chain: 1, page: 2, total: 3, pageCount: 4, content: { kind: 'guess', by: '小美', drawing: [stroke] } }
+  const review = { type: 'review', term: 0, seq: 5, chain: 1, page: 2, total: 3, pageCount: 4, content: { kind: 'guess', by: '小美', drawing: [stroke] } }
 
   it('accepts the prompt on page 0 and a drawing or a guess on later pages', () => {
     const prompt = { ...review, chain: 0, page: 0, content: { kind: 'prompt', by: '阿明', prompt: { kind: 'word', word: '貓' } } }
@@ -403,11 +349,116 @@ describe('review messages', () => {
     ['a fractional page', { ...review, page: 1.5 }],
     ['a string page', { ...review, page: '2' }],
     ['a missing term', { ...review, term: undefined }],
+    ['a missing seq', { ...review, seq: undefined }],
+    ['a negative seq', { ...review, seq: -1 }],
+    ['a string seq', { ...review, seq: '5' }],
     ['a missing total', { ...review, total: undefined }],
     ['end without a term', { type: 'end' }],
     ['lobby with a string term', { type: 'lobby', term: '0' }],
     ['the retired done message', { type: 'done', term: 0 }],
   ])('returns null for %s', (_name, raw) => {
     expect(parseMsg(raw)).toBeNull()
+  })
+})
+
+describe('replica', () => {
+  const players: Player[] = crowd(3)
+  const seconds = { draw: 90, guess: 60 }
+  const words = ['a', 'b', 'c'].map((word) => ({ kind: 'word' as const, word }))
+  const step0 = startGame(players, words, seconds, 1000)
+  // Everyone hands in step 0, so the game is on step 1 with one page in each chain.
+  const step1 = players.reduce<Game>((g, p) => reduce(g, { type: 'submit', by: p.id, step: 0, drawing: [stroke], now: 2000 }), step0)
+  const writing = reduce(startWrite(players, seconds, 1000), { type: 'submit', by: pid(1), step: 'write', drawing: [stroke], now: 1500 })
+  let finished: Game = step1
+  for (let s = 1; s < 3; s++) finished = players.reduce<Game>((g, p) => reduce(g, { type: 'submit', by: p.id, step: s, drawing: [], now: 3000 }), finished)
+  const review = reduce(finished, { type: 'next' })
+  let end = review
+  for (let i = 0; i < 20; i++) end = reduce(end, { type: 'next' })
+  // The same game with prompts written by hand: one step fewer, so the review chains have 2 pages and the game's shift is 1.
+  const hands = players.map(() => ({ kind: 'hand' as const, drawing: [stroke] }))
+  const own0 = startGame(players, hands, seconds, 1000)
+  const own1 = players.reduce<Game>((g, p) => reduce(g, { type: 'submit', by: p.id, step: 0, drawing: [stroke], now: 2000 }), own0)
+  const ownDone = players.reduce<Game>((g, p) => reduce(g, { type: 'submit', by: p.id, step: 1, drawing: [], now: 3000 }), own1)
+  const ownReview = reduce(ownDone, { type: 'next' })
+  let ownEnd = ownReview
+  for (let i = 0; i < 20; i++) ownEnd = reduce(ownEnd, { type: 'next' })
+  const state = (game: Game | null): HostState => ({ lineage, openedAt: 1, term: 2, host: pid(0), lobby: players, game })
+  const full = (game: Game | null) => ({ type: 'replica', term: 2, seq: 4, at: 5000, kind: 'full', state: state(game) })
+  // Through JSON, as it travels.
+  const wire = (x: unknown) => parseMsg(JSON.parse(JSON.stringify(x)))
+
+  it.each([
+    ['the lobby', null],
+    ['the write phase', writing],
+    ['step 0', step0],
+    ['a later step', step1],
+    ['the review', review],
+    ['the end', end],
+    ['step 0 of a game with hand-written prompts', own0],
+    ['its last step', own1],
+    ['its review', ownReview],
+    ['its end', ownEnd],
+  ])('carries the whole state in %s', (_name, game) => {
+    expect(wire(full(game))).toEqual(full(game))
+  })
+
+  it.each([
+    ['a submit with its page', { type: 'submit', by: pid(1), step: 1, drawing: [stroke], now: 9 }],
+    ['a write-phase submit', { type: 'submit', by: pid(1), step: 'write', drawing: [], now: 9 }],
+    ['a tick', { type: 'tick', now: 9 }],
+    ['a presence', { type: 'presence', id: pid(2), online: false, now: 9 }],
+    ['a flip forward', { type: 'next' }],
+    ['a flip back', { type: 'prev' }],
+  ])('carries %s as an event', (_name, event) => {
+    const msg = { type: 'replica', term: 2, seq: 5, at: 5000, kind: 'event', event }
+    expect(wire(msg)).toEqual(msg)
+  })
+
+  it('accepts a request for the whole state', () => {
+    expect(parseMsg({ type: 'sync' })).toEqual({ type: 'sync' })
+  })
+
+  const event = { type: 'replica', term: 2, seq: 5, at: 5000, kind: 'event', event: { type: 'tick', now: 9 } }
+  const s1 = step1 as Extract<Game, { phase: 'step' }>
+  it.each([
+    ['a missing seq', { ...event, seq: undefined }],
+    ['a negative seq', { ...event, seq: -1 }],
+    ['a missing clock', { ...event, at: undefined }],
+    ['a missing term', { ...event, term: undefined }],
+    ['an unknown kind', { ...event, kind: 'diff' }],
+    ['an unknown event', { ...event, event: { type: 'start' } }],
+    ['a submit from a bad id', { ...event, event: { type: 'submit', by: 'x', step: 1, drawing: [], now: 9 } }],
+    ['a submit with a bad stroke', { ...event, event: { type: 'submit', by: pid(1), step: 1, drawing: [{ ...stroke, pts: [1] }], now: 9 } }],
+    ['a submit for no slot', { ...event, event: { type: 'submit', by: pid(1), step: -1, drawing: [], now: 9 } }],
+    ['a tick without a time', { ...event, event: { type: 'tick' } }],
+    ['a presence without a flag', { ...event, event: { type: 'presence', id: pid(1), now: 9 } }],
+    ['a state of another term', { ...full(step1), term: 3 }],
+    ['a state without a lineage', { ...full(null), state: { ...state(null), lineage: 'x' } }],
+    ['a state without a host', { ...full(null), state: { ...state(null), host: undefined } }],
+    ['a state with an empty lobby', { ...full(null), state: { ...state(null), lobby: [] } }],
+    ['a state with a missing game', { ...full(null), state: { ...state(null), game: undefined } }],
+    ['a game of an unknown phase', full({ ...s1, phase: 'pause' } as unknown as Game)],
+    ['a step past the last', full({ ...s1, step: 3 })],
+    ['a step without a shift', full({ ...s1, shift: undefined } as unknown as Game)],
+    ['a step with a fractional shift', full({ ...s1, shift: 0.5 })],
+    ['a word-bank step with a shift', full({ ...s1, shift: 1 })],
+    ['a hand-prompt step without the shift', full({ ...(own1 as Extract<Game, { phase: 'step' }>), shift: 0 })],
+    ['a hand-prompt step with a shift of 2', full({ ...(own1 as Extract<Game, { phase: 'step' }>), shift: 2 })],
+    ['a step past the last of a game with a shift', full({ ...(own0 as Extract<Game, { phase: 'step' }>), step: 2 })],
+    ['a step without seconds', full({ ...s1, seconds: { draw: 0, guess: 60 } })],
+    ['a step with a chain missing', full({ ...s1, chains: s1.chains.slice(1) })],
+    ['a step with a chain too long for it', full({ ...s1, chains: s1.chains.with(0, { ...s1.chains[0], pages: Array(3).fill(s1.chains[0].pages[0]) }) })],
+    ['a chain with a bad owner', full({ ...s1, chains: s1.chains.with(0, { ...s1.chains[0], owner: 'x' as PlayerId }) })],
+    ['a page of an unknown kind', full({ ...s1, chains: s1.chains.with(0, { ...s1.chains[0], pages: [{ by: pid(0), kind: 'write' as 'draw', drawing: [] }] }) })],
+    ['a write phase with a written list too short', full({ ...writing, written: [null] } as Game)],
+    ['a write phase with a bad written drawing', full({ ...writing, written: [null, [{ ...stroke, color: 9 }], null] } as Game)],
+    ['a review on a page past the last', full({ ...(review as Extract<Game, { phase: 'review' }>), page: 4 })],
+    ['an end with unfinished chains', full({ phase: 'end', players, chains: s1.chains })],
+    ['a review of hand-written prompts on a page past the last', full({ ...(ownReview as Extract<Game, { phase: 'review' }>), page: 3 })],
+    ['an end of hand-written prompts with a chain one page too long', full({ phase: 'end', players, chains: (finished as Extract<Game, { phase: 'review' }>).chains.map((c, i) => ({ ...c, prompt: hands[i] })) })],
+    ['an end of word prompts with a chain one page too short', full({ phase: 'end', players, chains: (ownDone as Extract<Game, { phase: 'review' }>).chains.map((c, i) => ({ ...c, prompt: words[i] })) })],
+    ['an end with chains of different length', full({ phase: 'end', players, chains: (ownDone as Extract<Game, { phase: 'review' }>).chains.with(0, (finished as Extract<Game, { phase: 'review' }>).chains[0]) })],
+  ])('returns null for %s', (_name, raw) => {
+    expect(wire(raw)).toBeNull()
   })
 })

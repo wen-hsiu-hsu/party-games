@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { renderSVG } from 'uqr'
 import { Button } from '@/components/ui/button'
 import { builtinBanks, loadCustomBanks } from '@/games/banks'
 import { useWakeLock } from '@/lib/useWakeLock'
+import { clearDraft } from './draft'
 import {
   DEFAULT_SECONDS,
   pageCount,
@@ -19,10 +20,11 @@ import {
   type GameEvent,
   type Prompt,
 } from './game'
-import { joinNet } from './net'
+import { BEAT_MS, beats, eventReplica, fullReplica, HOST_GRACE_MS, holdersOf, type HostState } from './host'
+import type { Net } from './net'
 import { addHello, MAX_PLAYERS, MIN_PLAYERS, newRoster, removePeer, type Player, type PlayerId, type Roster } from './player'
-import type { Msg } from './protocol'
-import { randomRoomCode } from './roomCode'
+import type { Msg, ReplicaMsg } from './protocol'
+import type { RoomCode } from './roomCode'
 import Offline from './Offline'
 import Review from './Review'
 import Setup, { type Mode } from './Setup'
@@ -34,36 +36,72 @@ type HostEvent = GameEvent | { type: 'start'; game: Game } | { type: 'again' }
 const TICK_MS = 250
 
 type Props = {
+  net: Net
   self: Player
+  code: RoomCode
   online: boolean
+  /** What this host starts from: a room it just opened, or the copy of the state it took over. */
+  init: HostState
+  /** After a takeover, how the players holding the same copy rebuild `init`. Sent once, before any event of this term. */
+  resumed: ReplicaMsg | null
+  /** A host that beats this one is in the room: become a player. */
+  onStepDown: () => void
+  /** An older room has this code: move to a fresh one. */
+  onRecode: () => void
   onClose: () => void
 }
 
-export default function Lobby({ self, online, onClose }: Props) {
-  const [code, setCode] = useState(randomRoomCode)
+export default function Lobby({ net, self, code, online, init, resumed, onStepDown, onRecode, onClose }: Props) {
   const [players, setPlayers] = useState<readonly Player[]>([self])
   const [setup, setSetup] = useState(false)
   const [banks] = useState(() => [...builtinBanks, ...loadCustomBanks()])
   const [mode, setMode] = useState<Mode>('bank')
   const [bankId, setBankId] = useState(banks[0].id)
   const [seconds, setSeconds] = useState(DEFAULT_SECONDS)
-  const [game, setGame] = useState<Game | null>(null)
+  const [game, setGame] = useState<Game | null>(init.game)
   // The game outlives a reconnect (the effect below runs again when the network comes back), so it lives here.
-  const gameRef = useRef<Game | null>(null)
+  const gameRef = useRef<Game | null>(init.game)
+  // Numbers this term's replica events. It also outlives a reconnect, so the players' copies stay in step.
+  const seqRef = useRef(0)
+  // Numbers this term's `review` messages in send order (it outlives a reconnect too). A big page is sent in parts and a
+  // smaller message sent after it can arrive first; players put the pages back by this number.
+  const reviewSeqRef = useRef(0)
+  const resumedRef = useRef(resumed)
   // Set by the effect while connected. Buttons feed the game through it.
   const applyRef = useRef<((e: HostEvent) => void) | null>(null)
+  const stepDown = useEffectEvent(onStepDown)
+  const recode = useEffectEvent(onRecode)
   useWakeLock(game !== null)
+
+  // Drafts and handed-in pages only matter while a step runs; the next game must not find them.
+  useEffect(() => {
+    if (game?.phase !== 'write' && game?.phase !== 'step') clearDraft(code)
+  }, [game, code])
 
   useEffect(() => {
     if (!online) return
-    const openedAt = Date.now()
+    const { term, lineage, openedAt } = init
     const me: Player = { id: self.id, name: self.name, online: true }
-    const net = joinNet(code)
     // The effect owns the roster and changes it only in the callbacks below. React state just mirrors it for the screen.
     // Once a game has started it only tracks who is connected (the lobby list is rebuilt from the game by 再玩一局),
     // and the seats, with who is online, are the game's `players`.
     let roster = newRoster(me)
-    const rosterMsg = (): Msg => ({ type: 'roster', term: 0, players: [...(gameRef.current?.players ?? roster.players)] })
+    const rosterMsg = (): Msg => ({ type: 'roster', term, players: [...(gameRef.current?.players ?? roster.players)] })
+    const announce = (to?: string) => net.send({ type: 'host', term, lineage, openedAt, playerId: me.id, at: Date.now() }, to)
+    const state = (): HostState => ({ lineage, openedAt, term, host: me.id, lobby: [...roster.players], game: gameRef.current })
+    // Replicas go only to the players in line to take over (HOLDERS), and by the list as it is now. One that is just
+    // becoming a holder has no copy yet; it sees a gap and asks for the whole state.
+    const holders = () => holdersOf(gameRef.current?.players ?? roster.players, me.id)
+    const toHolders = (msg: Msg) => {
+      const ids = holders()
+      for (const [peer, owner] of roster.peers) if (ids.includes(owner)) net.send(msg, peer)
+    }
+    // The whole state, to one peer or to the holders. It does not move the event count: a player's copy then takes the next event.
+    const sendState = (to?: string) => {
+      const msg = fullReplica(state(), seqRef.current, Date.now())
+      if (to) net.send(msg, to)
+      else toHolders(msg)
+    }
 
     // Takes the roster the callback computed. Tells the screen and everyone in the room when the list itself changed.
     const update = (next: Roster): boolean => {
@@ -72,6 +110,7 @@ export default function Lobby({ self, online, onClose }: Props) {
       if (changed) {
         setPlayers(next.players)
         net.send(rosterMsg())
+        sendState()
       }
       return changed
     }
@@ -83,27 +122,32 @@ export default function Lobby({ self, online, onClose }: Props) {
       const task = g.phase === 'step' || g.phase === 'write' ? taskFor(g, id) : null
       if (!task) return
       const { endsAt, ...rest } = task
-      toPlayer(id, { type: 'task', term: 0, ...rest, remainingMs: Math.max(0, endsAt - now) })
+      toPlayer(id, { type: 'task', term, ...rest, remainingMs: Math.max(0, endsAt - now) })
     }
     // Pages `from`…`g.page` of the chain on screen, one message each, to everyone or to one peer.
     const sendReview = (g: Extract<Game, { phase: 'review' }>, from: number, to?: string) => {
       for (let page = from; page <= g.page; page++) {
         const content = reviewPage(g, g.chain, page)
-        net.send({ type: 'review', term: 0, chain: g.chain, page, total: g.players.length, pageCount: pageCount(g), content }, to)
+        net.send(
+          { type: 'review', term, seq: reviewSeqRef.current++, chain: g.chain, page, total: g.players.length, pageCount: pageCount(g), content },
+          to,
+        )
       }
     }
     const apply = (e: HostEvent) => {
       const prev = gameRef.current
       if (e.type === 'again') {
         if (prev?.phase !== 'end') return
-        // Whoever is offline does not come along; they can join the new lobby again like anyone else.
-        roster = { players: prev.players.filter((p) => p.online), peers: roster.peers }
+        // Only who is still connected comes along, host first; the others can join the new lobby like anyone else.
+        const connected = new Set(roster.peers.values())
+        roster = { players: [me, ...prev.players.filter((p) => connected.has(p.id) && p.id !== me.id)], peers: roster.peers }
         setPlayers(roster.players)
         gameRef.current = null
         setGame(null)
         setSetup(false)
-        net.send({ type: 'lobby', term: 0 })
+        net.send({ type: 'lobby', term })
         net.send(rosterMsg())
+        sendState()
         return
       }
       const next = e.type === 'start' ? e.game : prev && reduce(prev, e)
@@ -111,27 +155,40 @@ export default function Lobby({ self, online, onClose }: Props) {
       gameRef.current = next
       setGame(next)
       const now = Date.now()
+      // Players copy the game through the same reducer: an event is enough, and a submit carries just its page.
+      if (e.type === 'start') sendState()
+      else toHolders(eventReplica(term, ++seqRef.current, e, now))
       const was = prev?.phase === 'write' || prev?.phase === 'step' ? slotOf(prev) : null
       if (e.type === 'presence') {
         net.send(rosterMsg())
         // Only a step that moved on because of it needs anything more sent.
         if (next.phase === prev?.phase && (next.phase === 'review' || next.phase === 'end' || was === slotOf(next))) return
       }
-      if (next.phase === 'end') net.send({ type: 'end', term: 0 })
+      if (next.phase === 'end') net.send({ type: 'end', term })
       // Within a chain only the new page is news. A different chain, backwards included, has to be shown from its prompt.
       else if (next.phase === 'review') sendReview(next, prev?.phase === 'review' && prev.chain === next.chain ? next.page : 0)
       else if (was !== slotOf(next)) for (const p of next.players) sendTask(next, p.id, now)
-      else net.send({ type: 'progress', term: 0, step: slotOf(next), submitted: submitted(next) })
+      else net.send({ type: 'progress', term, step: slotOf(next), submitted: submitted(next) })
     }
     applyRef.current = apply
     const ticker = setInterval(() => apply({ type: 'tick', now: Date.now() }), TICK_MS)
-    // A game that outlives a reconnect starts with nobody connected but the host. Each player is back on their next `hello`.
-    for (const p of gameRef.current?.players ?? []) {
-      if (p.id !== me.id) apply({ type: 'presence', id: p.id, online: false, now: Date.now() })
-    }
+    // Silence is how players tell that a host is gone, so say something at least every BEAT_MS.
+    announce()
+    // To everyone, because the new holders are not known until they say hello; only a holder of the old copy can use it.
+    if (resumedRef.current) net.send(resumedRef.current)
+    resumedRef.current = null
+    const beat = setInterval(announce, BEAT_MS)
+    // A game that outlives a reconnect, or that this page took over, starts with nobody connected but the host. Each player
+    // is back on their next `hello`; whoever has not said it within HOST_GRACE_MS is offline, and the game stops waiting.
+    const roll = setTimeout(() => {
+      const connected = new Set(roster.peers.values())
+      for (const p of gameRef.current?.players ?? []) {
+        if (p.id !== me.id && !connected.has(p.id)) apply({ type: 'presence', id: p.id, online: false, now: Date.now() })
+      }
+    }, HOST_GRACE_MS)
 
-    net.onPeer((e) => {
-      if (e.kind === 'join') net.send({ type: 'host', term: 0, openedAt }, e.peer)
+    const offPeer = net.onPeer((e) => {
+      if (e.kind === 'join') announce(e.peer)
       else if (!gameRef.current) update(removePeer(roster, e.peer))
       else {
         // Mid-game a player whose last connection left keeps the seat; the game just stops waiting for them.
@@ -142,22 +199,28 @@ export default function Lobby({ self, online, onClose }: Props) {
         roster = next
       }
     })
-    net.onMessage((msg, from) => {
+    const offMessage = net.onMessage((msg, from) => {
       if (msg.type === 'host') {
-        // Another host already has this room, or opened it in the same millisecond (neither side can tell who wins
-        // without its own peer id, so both move). Take a fresh code; the effect rejoins under it.
-        if (msg.openedAt <= openedAt) setCode(randomRoomCode())
+        // Another host. Of this room (a handover this page missed, or a second candidate), the better one stays host, the
+        // same one on every page; of another room that drew the same code, the newer room moves to a fresh code.
+        if (beats({ ...msg, peer: from }, { term, lineage, openedAt, playerId: me.id, peer: '' })) {
+          if (msg.lineage === lineage) stepDown()
+          else recode()
+        }
       } else if (msg.type === 'submit') {
         const by = roster.peers.get(from)
         if (by) apply({ type: 'submit', by, step: msg.step, drawing: msg.drawing, now: Date.now() })
       } else if (msg.type === 'ping') {
-        net.send({ type: 'pong', term: 0 }, from)
+        net.send({ type: 'pong' }, from)
+      } else if (msg.type === 'sync') {
+        const owner = roster.peers.get(from)
+        if (owner && holders().includes(owner)) sendState(from)
       } else if (msg.type === 'hello') {
         const g = gameRef.current
         if (g) {
           // Mid-game only a player who has a seat counts: they get the game as it is now. Anyone else is turned away.
           if (!seated(g, msg.playerId)) {
-            net.send({ type: 'started', term: 0 }, from)
+            net.send({ type: 'started', term }, from)
             return
           }
           const next = addHello(roster, from, { id: msg.playerId, name: msg.name, online: true })
@@ -167,31 +230,43 @@ export default function Lobby({ self, online, onClose }: Props) {
             if (back) apply({ type: 'presence', id: msg.playerId, online: true, now: Date.now() })
           }
           // Marking them online cannot move the game on, so what they get is the game as `g` was.
+          // A page without a copy of the state asks for it (`sync`); a host that took over must not send all of it to everyone.
           net.send(rosterMsg(), from)
-          if (g.phase === 'end') net.send({ type: 'end', term: 0 }, from)
+          if (g.phase === 'end') net.send({ type: 'end', term }, from)
           else if (g.phase === 'review') sendReview(g, 0, from)
           else {
             sendTask(g, msg.playerId, Date.now())
-            net.send({ type: 'progress', term: 0, step: slotOf(g), submitted: submitted(g) }, from)
+            net.send({ type: 'progress', term, step: slotOf(g), submitted: submitted(g) }, from)
           }
           return
         }
         const next = addHello(roster, from, { id: msg.playerId, name: msg.name, online: true })
         if (next === 'full') {
-          net.send({ type: 'full', term: 0 }, from)
+          net.send({ type: 'full', term }, from)
           return
         }
         // A reload leaves the list as it was, but the new connection still needs to see it.
         if (!update(next)) net.send(rosterMsg(), from)
       }
     })
+
+    // A host back in the foreground with dead connections must not go on as host: no `pong` from anyone and it reloads,
+    // which brings it back as a player. With nobody connected there is nobody to ask, and nothing to lose by staying.
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && roster.peers.size > 0) net.probe()
+    }
+    document.addEventListener('visibilitychange', onVisible)
     return () => {
       clearInterval(ticker)
+      clearInterval(beat)
+      clearTimeout(roll)
+      offPeer()
+      offMessage()
+      document.removeEventListener('visibilitychange', onVisible)
       applyRef.current = null
-      net.leave()
       setPlayers([me])
     }
-  }, [code, online, self.id, self.name])
+  }, [net, code, online, init, self.id, self.name])
 
   // 自己出題 starts with everyone writing; the bank starts with every player holding a word.
   const begin = (now: number): Game => {
@@ -212,6 +287,7 @@ export default function Lobby({ self, online, onClose }: Props) {
         task={task}
         submitted={submitted(game).length}
         players={game.players}
+        room={code}
         onSubmit={(drawing) => applyRef.current?.({ type: 'submit', by: self.id, step: slotOf(task), drawing, now: Date.now() })}
       />
     )
