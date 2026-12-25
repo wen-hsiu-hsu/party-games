@@ -1,6 +1,6 @@
 # Telephone room and lobby
 
-Opening a room, joining it, and the lobby roster for 你畫我猜傳話 (dev builds only). Each device picks a nickname first. The host opens a room with a 4-digit code and a QR code; players join by scanning (the QR opens `/telephone?room=<code>`) or by typing the code. The host keeps the roster (host first, at most 10) and broadcasts it, so every device shows the same list. Peers find each other over Trystero's public Nostr relays, so this needs internet access even on one machine.
+Opening a room, joining it, and the lobby roster for 你畫我猜傳話. Each device picks a nickname first. The host opens a room with a 4-digit code and a QR code; players join by scanning (the QR opens `/telephone?room=<code>`) or by typing the code. The host keeps the roster (host first, at most 10) and broadcasts it, so every device shows the same list. Peers find each other over Trystero's public Nostr relays, so this needs internet access even on one machine.
 
 ## Sub-features
 

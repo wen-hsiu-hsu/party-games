@@ -1,6 +1,6 @@
 # Telephone game flow
 
-One round of 你畫我猜傳話 in word-bank mode (dev builds only). The host picks a bank and the time per step, then every player draws their own word; each later step passes every chain to the next player, alternating guess (written on the canvas) and draw, until each chain has been through everyone, then the host flips through them ([telephone-review.md](telephone-review.md)). The host owns the clock: phones submit on their own when time runs out, and the host fills a blank page for anyone still missing 3 s after the deadline. When everyone has submitted, the next step starts without waiting.
+One round of 你畫我猜傳話 in word-bank mode. The host picks a bank and the time per step, then every player draws their own word; each later step passes every chain to the next player, alternating guess (written on the canvas) and draw, until each chain has been through everyone, then the host flips through them ([telephone-review.md](telephone-review.md)). The host owns the clock: phones submit on their own when time runs out, and the host fills a blank page for anyone still missing 3 s after the deadline. When everyone has submitted, the next step starts without waiting.
 
 ## Sub-features
 
