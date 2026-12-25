@@ -37,3 +37,4 @@ Each file: H1 title, one paragraph, then exactly `Sub-features`, `How to get to 
 - [Telephone game flow](./telephone-flow.md): setup, draw/guess steps, timer and auto-submit, blank pages, hand-off to the review.
 - [Telephone own-prompt mode](./telephone-own-prompts.md): 出題方式 toggle, write phase, handwritten prompt on step 1 and in the review, bank mode unchanged.
 - [Telephone review](./telephone-review.md): host flips pages, players follow, play again, reload mid-review.
+- [Telephone offline seats and rejoining](./telephone-rejoin.md): offline players keep their seat, blank pages, 離線 note, rejoin to the current step or review, stranger refused, foreground ping and reload.

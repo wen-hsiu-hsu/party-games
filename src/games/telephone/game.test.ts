@@ -6,6 +6,7 @@ import {
   pickWords,
   reduce,
   reviewPage,
+  seated,
   slotOf,
   startGame,
   startWrite,
@@ -18,7 +19,7 @@ import {
 import type { Player, PlayerId } from './player'
 
 const id = (i: number) => `${i}`.padStart(16, '0') as PlayerId
-const players = (n: number): Player[] => Array.from({ length: n }, (_, i) => ({ id: id(i), name: `p${i}` }))
+const players = (n: number): Player[] => Array.from({ length: n }, (_, i) => ({ id: id(i), name: `p${i}`, online: true }))
 const words = (n: number) => Array.from({ length: n }, (_, i) => `w${i}`)
 const prompts = (n: number): Prompt[] => words(n).map((word) => ({ kind: 'word', word }))
 const seconds = { draw: 90, guess: 60 }
@@ -66,7 +67,7 @@ describe('startGame', () => {
     expect(g.endsAt).toBe(T0 + 90_000)
     expect(g.chains.map((c) => [c.owner, c.prompt])).toEqual([0, 1, 2].map((i) => [id(i), { kind: 'word', word: `w${i}` }]))
     expect(g.shift).toBe(0)
-    expect(taskFor(g, id(1))).toEqual({ kind: 'draw', step: 0, total: 3, players: 3, show: { kind: 'word', word: 'w1' }, endsAt: T0 + 90_000 })
+    expect(taskFor(g, id(1))).toEqual({ kind: 'draw', step: 0, total: 3, players: 3, show: { kind: 'word', word: 'w1' }, sent: false, endsAt: T0 + 90_000 })
   })
 })
 
@@ -261,7 +262,7 @@ describe('write phase', () => {
 
   it('asks every player to write, with the time left and how many are playing', () => {
     const g = writing(startWrite(players(4), seconds, T0))
-    for (let p = 0; p < 4; p++) expect(taskFor(g, id(p))).toEqual({ kind: 'write', players: 4, endsAt: T0 + 60_000 })
+    for (let p = 0; p < 4; p++) expect(taskFor(g, id(p))).toEqual({ kind: 'write', players: 4, sent: false, endsAt: T0 + 60_000 })
     expect(taskFor(g, id(9))).toBeNull()
   })
 
@@ -363,7 +364,7 @@ describe.each([3, 5])('a whole self-prompt game with %i players', (n) => {
   it('shows each player what the previous player wrote, then what the previous holder made, and ends after n - 1 steps', () => {
     let g = startWrite(players(n), seconds, T0)
     for (let p = 0; p < n; p++) {
-      expect(taskFor(writing(g), id(p))).toEqual({ kind: 'write', players: n, endsAt: T0 + 60_000 })
+      expect(taskFor(writing(g), id(p))).toEqual({ kind: 'write', players: n, sent: false, endsAt: T0 + 60_000 })
       g = reduce(g, { type: 'submit', by: id(p), step: 'write', drawing: written(p), now: T0 + p })
       if (p < n - 1) expect(submitted(writing(g))).toHaveLength(p + 1)
     }
@@ -473,6 +474,223 @@ describe('review of a self-prompt game with 3 players', () => {
     g = reduce(g, { type: 'next' })
     expect(g.phase).toBe('end')
     expect(at(reduce(g, { type: 'prev' }))).toEqual([2, 2])
+  })
+})
+
+const presence = (g: Game, who: number, online: boolean, now = T0): Game => reduce(g, { type: 'presence', id: id(who), online, now })
+const submit = (g: Game, who: number, now = T0): Game =>
+  reduce(g, { type: 'submit', by: id(who), step: running(g).step, drawing: mark(who, running(g).step), now })
+const flags = (g: Game) => g.players.map((p) => p.online)
+
+describe('an offline player', () => {
+  it('keeps the seat and is marked, and a repeated or unknown presence changes nothing', () => {
+    const g = startGame(players(3), prompts(3), seconds, T0)
+    const gone = presence(g, 1, false)
+    expect(flags(gone)).toEqual([true, false, true])
+    expect(gone.players.map((p) => p.name)).toEqual(['p0', 'p1', 'p2'])
+    expect(presence(gone, 1, false)).toBe(gone)
+    expect(presence(g, 1, true)).toBe(g)
+    expect(presence(g, 9, false)).toBe(g)
+    expect(flags(presence(gone, 1, true))).toEqual([true, true, true])
+  })
+
+  it('does not block the step: everyone online handing in is enough, and the offline page is blank', () => {
+    let g = presence(startGame(players(4), prompts(4), seconds, T0), 3, false)
+    for (const who of [0, 1]) g = submit(g, who, T0 + who)
+    expect(running(g).step).toBe(0)
+    g = submit(g, 2, T0 + 5)
+    const r = running(g)
+    // The step moved on at once, long before the deadline, and nobody was waited for past the online players.
+    expect(r.step).toBe(1)
+    expect(r.endsAt).toBe(T0 + 5 + 60_000)
+    expect(r.chains[3].pages).toEqual([{ by: id(3), kind: 'draw', drawing: [] }])
+    expect(r.chains.map((c) => c.pages.length)).toEqual([1, 1, 1, 1])
+    expect(submitted(r)).toEqual([])
+    // Chain 3 goes on to player 0 at step 1, who is shown the blank page.
+    expect(stepTask(r, 0).show).toEqual({ kind: 'drawing', drawing: [] })
+  })
+
+  it('can be the one whose leaving completes the step', () => {
+    let g = startGame(players(3), prompts(3), seconds, T0)
+    for (const who of [0, 1]) g = submit(g, who)
+    expect(running(g).step).toBe(0)
+    g = presence(g, 2, false, T0 + 9)
+    const r = running(g)
+    expect(r.step).toBe(1)
+    expect(r.endsAt).toBe(T0 + 9 + 60_000)
+    expect(r.chains[2].pages).toEqual([{ by: id(2), kind: 'draw', drawing: [] }])
+  })
+
+  it('is still waited for while they are online, and an online player who has not handed in still blocks', () => {
+    let g = startGame(players(4), prompts(4), seconds, T0)
+    g = presence(g, 3, false)
+    for (const who of [0, 1]) g = submit(g, who)
+    expect(running(g).step).toBe(0)
+    g = presence(g, 3, true)
+    g = presence(g, 2, false)
+    // Player 3 is back and has not handed in; only player 2 is gone.
+    expect(running(g).step).toBe(0)
+    g = submit(g, 3)
+    expect(running(g).step).toBe(1)
+  })
+
+  it('still ends a step by the clock for an online player who does nothing', () => {
+    let g = presence(startGame(players(3), prompts(3), seconds, T0), 2, false)
+    g = submit(g, 0)
+    const deadline = running(g).endsAt
+    expect(reduce(g, { type: 'tick', now: deadline + GRACE_MS - 1 })).toBe(g)
+    g = reduce(g, { type: 'tick', now: deadline + GRACE_MS })
+    expect(running(g).chains.map((c) => c.pages[0].drawing)).toEqual([mark(0, 0), [], []])
+  })
+
+  it.each([3, 4, 5])('plays a whole game of %i players to the review with one player offline throughout', (n) => {
+    let g = presence(startGame(players(n), prompts(n), seconds, T0), 1, false)
+    for (let step = 0; step < n; step++) {
+      expect(running(g).step).toBe(step)
+      for (let who = 0; who < n; who++) if (who !== 1) g = submit(g, who, T0 + step)
+    }
+    const done = reviewing(g)
+    expect(done.chains.every((c) => c.pages.length === n)).toBe(true)
+    const pagesOf = (who: number) => done.chains.flatMap((c) => c.pages.filter((page) => page.by === id(who)))
+    expect(pagesOf(1)).toHaveLength(n)
+    expect(pagesOf(1).every((page) => page.drawing.length === 0)).toBe(true)
+    expect(pagesOf(0).every((page) => page.drawing.length > 0)).toBe(true)
+    expect(flags(done)[1]).toBe(false)
+  })
+
+  it.each([3, 5])('plays a whole self-prompt game of %i players with one player offline throughout, to n - 1 steps', (n) => {
+    let g = presence(startWrite(players(n), seconds, T0), 1, false)
+    for (let who = 0; who < n; who++) if (who !== 1) g = reduce(g, { type: 'submit', by: id(who), step: 'write', drawing: written(who), now: T0 })
+    expect(running(g).shift).toBe(1)
+    // The offline player's prompt is blank, and the next player is shown it.
+    expect(stepTask(g, 2).show).toEqual({ kind: 'drawing', drawing: [] })
+    for (let step = 0; step < n - 1; step++) {
+      expect(running(g).step).toBe(step)
+      for (let who = 0; who < n; who++) if (who !== 1) g = submit(g, who, T0 + step)
+    }
+    const done = reviewing(g)
+    expect(done.chains.map((c) => c.pages.length)).toEqual(Array.from({ length: n }, () => n - 1))
+    expect(done.chains[1].prompt).toEqual(hand([]))
+    // Player 1 holds every chain but their own once, and every page of theirs is blank.
+    const theirs = done.chains.flatMap((c) => c.pages.filter((page) => page.by === id(1)))
+    expect(theirs).toHaveLength(n - 1)
+    expect(theirs.every((page) => page.drawing.length === 0)).toBe(true)
+  })
+
+  it('does not block the write phase either, and writes a blank prompt for them', () => {
+    let g = presence(startWrite(players(3), seconds, T0), 2, false)
+    g = reduce(g, { type: 'submit', by: id(0), step: 'write', drawing: written(0), now: T0 + 1 })
+    expect(g.phase).toBe('write')
+    g = reduce(g, { type: 'submit', by: id(1), step: 'write', drawing: written(1), now: T0 + 2 })
+    const r = running(g)
+    expect(r.step).toBe(0)
+    expect(r.endsAt).toBe(T0 + 2 + 90_000)
+    expect(r.chains.map((c) => c.prompt)).toEqual([hand(written(0)), hand(written(1)), hand([])])
+    expect(flags(r)).toEqual([true, true, false])
+  })
+
+  it('can complete the write phase by leaving', () => {
+    let g = startWrite(players(3), seconds, T0)
+    for (const who of [0, 1]) g = reduce(g, { type: 'submit', by: id(who), step: 'write', drawing: written(who), now: T0 })
+    g = presence(g, 2, false, T0 + 4)
+    expect(running(g).step).toBe(0)
+    expect(running(g).chains[2].prompt).toEqual(hand([]))
+  })
+
+  it('is marked in a review and at the end without moving it', () => {
+    const g = played(3)
+    const gone = presence(g, 2, false)
+    expect(reviewing(gone)).toMatchObject({ chain: 0, page: 0 })
+    expect(flags(gone)).toEqual([true, true, false])
+    let end: Game = gone
+    while (end.phase === 'review') end = reduce(end, { type: 'next' })
+    expect(end.phase).toBe('end')
+    expect(flags(presence(end, 2, true))).toEqual([true, true, true])
+  })
+})
+
+describe('a player who comes back', () => {
+  it('gets the step the game is on, with the same deadline, and can still hand in', () => {
+    let g = startGame(players(3), prompts(3), seconds, T0)
+    g = presence(g, 1, false, T0 + 10)
+    g = presence(g, 1, true, T0 + 20)
+    // The deadline did not move, so the phone's time left is the deadline minus now, whenever it asks.
+    expect(stepTask(g, 1)).toEqual({ kind: 'draw', step: 0, total: 3, players: 3, show: { kind: 'word', word: 'w1' }, sent: false, endsAt: T0 + 90_000 })
+    g = submit(g, 1, T0 + 30)
+    expect(submitted(running(g))).toEqual([id(1)])
+  })
+
+  it('sees 已送出 when the host already has their page', () => {
+    let g = startGame(players(3), prompts(3), seconds, T0)
+    g = submit(g, 1)
+    g = presence(presence(g, 1, false), 1, true)
+    expect(stepTask(g, 1)).toMatchObject({ step: 0, sent: true, endsAt: T0 + 90_000 })
+    expect(stepTask(g, 0).sent).toBe(false)
+    // A second submit from the returning phone changes nothing.
+    expect(submit(g, 1, T0 + 5)).toBe(g)
+  })
+
+  it('sees 已送出 for the write phase too', () => {
+    let g = startWrite(players(3), seconds, T0)
+    g = reduce(g, { type: 'submit', by: id(1), step: 'write', drawing: written(1), now: T0 })
+    g = presence(presence(g, 1, false), 1, true)
+    expect(taskFor(writing(g), id(1))).toEqual({ kind: 'write', players: 3, sent: true, endsAt: T0 + 60_000 })
+    expect(taskFor(writing(g), id(0))).toMatchObject({ sent: false })
+  })
+
+  it('gets the next step, with its own deadline and what the previous holder made, if the game moved on without them', () => {
+    let g = presence(startGame(players(3), prompts(3), seconds, T0), 2, false)
+    for (const who of [0, 1]) g = submit(g, who, T0 + 40_000)
+    expect(running(g).step).toBe(1)
+    g = presence(g, 2, true, T0 + 45_000)
+    // Player 2 holds chain 1 at step 1: the page player 1 drew at step 0.
+    expect(stepTask(g, 2)).toEqual({
+      kind: 'guess',
+      step: 1,
+      total: 3,
+      players: 3,
+      show: { kind: 'drawing', drawing: mark(1, 0) },
+      sent: false,
+      endsAt: T0 + 40_000 + 60_000,
+    })
+    // Their page for the step they missed is the blank one the host filled in, and it stays.
+    expect(running(g).chains[2].pages[0]).toEqual({ by: id(2), kind: 'draw', drawing: [] })
+    expect(submit(presence(g, 2, true), 2, T0 + 46_000)).not.toBe(g)
+  })
+
+  it('goes back into the review at the page the host is on', () => {
+    let g = played(3)
+    g = reduce(reduce(g, { type: 'next' }), { type: 'next' })
+    g = presence(presence(g, 1, false), 1, true)
+    expect(reviewing(g)).toMatchObject({ chain: 0, page: 2 })
+    expect(flags(g)).toEqual([true, true, true])
+  })
+})
+
+describe('a stranger', () => {
+  const stranger = id(9)
+
+  it('has no seat in any phase of the game', () => {
+    const w = startWrite(players(3), seconds, T0)
+    const s = startGame(players(3), prompts(3), seconds, T0)
+    const rev = played(3)
+    let end: Game = rev
+    while (end.phase === 'review') end = reduce(end, { type: 'next' })
+    for (const g of [w, s, rev, end]) {
+      expect(seated(g, stranger)).toBe(false)
+      for (let p = 0; p < 3; p++) expect(seated(g, id(p))).toBe(true)
+    }
+  })
+
+  it('is given no task, and cannot change the game by saying they are online', () => {
+    const w = startWrite(players(3), seconds, T0)
+    const s = startGame(players(3), prompts(3), seconds, T0)
+    expect(taskFor(writing(w), stranger)).toBeNull()
+    expect(taskFor(running(s), stranger)).toBeNull()
+    expect(presence(w, 9, true)).toBe(w)
+    expect(presence(s, 9, true)).toBe(s)
+    expect(presence(played(3), 9, false)).toBeTruthy()
+    expect(flags(presence(played(3), 9, false))).toEqual([true, true, true])
   })
 })
 

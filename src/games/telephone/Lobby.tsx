@@ -9,6 +9,7 @@ import {
   pickWords,
   reduce,
   reviewPage,
+  seated,
   slotOf,
   startGame,
   startWrite,
@@ -22,6 +23,7 @@ import { joinNet } from './net'
 import { addHello, MAX_PLAYERS, MIN_PLAYERS, newRoster, removePeer, type Player, type PlayerId, type Roster } from './player'
 import type { Msg } from './protocol'
 import { randomRoomCode } from './roomCode'
+import Offline from './Offline'
 import Review from './Review'
 import Setup, { type Mode } from './Setup'
 import Step from './Step'
@@ -55,11 +57,13 @@ export default function Lobby({ self, online, onClose }: Props) {
   useEffect(() => {
     if (!online) return
     const openedAt = Date.now()
-    const me: Player = { id: self.id, name: self.name }
+    const me: Player = { id: self.id, name: self.name, online: true }
     const net = joinNet(code)
     // The effect owns the roster and changes it only in the callbacks below. React state just mirrors it for the screen.
+    // Once a game has started it only tracks who is connected (the lobby list is rebuilt from the game by 再玩一局),
+    // and the seats, with who is online, are the game's `players`.
     let roster = newRoster(me)
-    const rosterMsg = (): Msg => ({ type: 'roster', term: 0, players: [...roster.players] })
+    const rosterMsg = (): Msg => ({ type: 'roster', term: 0, players: [...(gameRef.current?.players ?? roster.players)] })
 
     // Takes the roster the callback computed. Tells the screen and everyone in the room when the list itself changed.
     const update = (next: Roster): boolean => {
@@ -92,7 +96,9 @@ export default function Lobby({ self, online, onClose }: Props) {
       const prev = gameRef.current
       if (e.type === 'again') {
         if (prev?.phase !== 'end') return
-        // The roster stays as it was; players only need to be told to show it again.
+        // Whoever is offline does not come along; they can join the new lobby again like anyone else.
+        roster = { players: prev.players.filter((p) => p.online), peers: roster.peers }
+        setPlayers(roster.players)
         gameRef.current = null
         setGame(null)
         setSetup(false)
@@ -106,6 +112,11 @@ export default function Lobby({ self, online, onClose }: Props) {
       setGame(next)
       const now = Date.now()
       const was = prev?.phase === 'write' || prev?.phase === 'step' ? slotOf(prev) : null
+      if (e.type === 'presence') {
+        net.send(rosterMsg())
+        // Only a step that moved on because of it needs anything more sent.
+        if (next.phase === prev?.phase && (next.phase === 'review' || next.phase === 'end' || was === slotOf(next))) return
+      }
       if (next.phase === 'end') net.send({ type: 'end', term: 0 })
       // Within a chain only the new page is news. A different chain, backwards included, has to be shown from its prompt.
       else if (next.phase === 'review') sendReview(next, prev?.phase === 'review' && prev.chain === next.chain ? next.page : 0)
@@ -114,10 +125,22 @@ export default function Lobby({ self, online, onClose }: Props) {
     }
     applyRef.current = apply
     const ticker = setInterval(() => apply({ type: 'tick', now: Date.now() }), TICK_MS)
+    // A game that outlives a reconnect starts with nobody connected but the host. Each player is back on their next `hello`.
+    for (const p of gameRef.current?.players ?? []) {
+      if (p.id !== me.id) apply({ type: 'presence', id: p.id, online: false, now: Date.now() })
+    }
 
     net.onPeer((e) => {
       if (e.kind === 'join') net.send({ type: 'host', term: 0, openedAt }, e.peer)
-      else update(removePeer(roster, e.peer))
+      else if (!gameRef.current) update(removePeer(roster, e.peer))
+      else {
+        // Mid-game a player whose last connection left keeps the seat; the game just stops waiting for them.
+        const next = removePeer(roster, e.peer)
+        for (const p of roster.players) {
+          if (!next.players.includes(p)) apply({ type: 'presence', id: p.id, online: false, now: Date.now() })
+        }
+        roster = next
+      }
     })
     net.onMessage((msg, from) => {
       if (msg.type === 'host') {
@@ -127,21 +150,33 @@ export default function Lobby({ self, online, onClose }: Props) {
       } else if (msg.type === 'submit') {
         const by = roster.peers.get(from)
         if (by) apply({ type: 'submit', by, step: msg.step, drawing: msg.drawing, now: Date.now() })
+      } else if (msg.type === 'ping') {
+        net.send({ type: 'pong', term: 0 }, from)
       } else if (msg.type === 'hello') {
         const g = gameRef.current
         if (g) {
-          // Mid-game only the players already in it count: a reload gets its current task back, a newcomer nothing.
-          if (!g.players.some((p) => p.id === msg.playerId)) return
-          // A player who reloaded was dropped from the roster when the old connection left and is back now.
-          // Going through `update` keeps the screen's list, and later the lobby after 再玩一局, in step with it.
-          const next = addHello(roster, from, { id: msg.playerId, name: msg.name })
-          if (next !== 'full') update(next)
+          // Mid-game only a player who has a seat counts: they get the game as it is now. Anyone else is turned away.
+          if (!seated(g, msg.playerId)) {
+            net.send({ type: 'started', term: 0 }, from)
+            return
+          }
+          const next = addHello(roster, from, { id: msg.playerId, name: msg.name, online: true })
+          if (next !== 'full') {
+            const back = next.players !== roster.players
+            roster = next
+            if (back) apply({ type: 'presence', id: msg.playerId, online: true, now: Date.now() })
+          }
+          // Marking them online cannot move the game on, so what they get is the game as `g` was.
+          net.send(rosterMsg(), from)
           if (g.phase === 'end') net.send({ type: 'end', term: 0 }, from)
           else if (g.phase === 'review') sendReview(g, 0, from)
-          else sendTask(g, msg.playerId, Date.now())
+          else {
+            sendTask(g, msg.playerId, Date.now())
+            net.send({ type: 'progress', term: 0, step: slotOf(g), submitted: submitted(g) }, from)
+          }
           return
         }
-        const next = addHello(roster, from, { id: msg.playerId, name: msg.name })
+        const next = addHello(roster, from, { id: msg.playerId, name: msg.name, online: true })
         if (next === 'full') {
           net.send({ type: 'full', term: 0 }, from)
           return
@@ -176,6 +211,7 @@ export default function Lobby({ self, online, onClose }: Props) {
         key={slotOf(task)}
         task={task}
         submitted={submitted(game).length}
+        players={game.players}
         onSubmit={(drawing) => applyRef.current?.({ type: 'submit', by: self.id, step: slotOf(task), drawing, now: Date.now() })}
       />
     )
@@ -189,6 +225,7 @@ export default function Lobby({ self, online, onClose }: Props) {
         pageCount={pageCount(game)}
         page={game.page}
         pages={pages}
+        players={game.players}
         actions={
           <>
             <Button
@@ -214,6 +251,7 @@ export default function Lobby({ self, online, onClose }: Props) {
         <div className="flex flex-1 flex-col items-center justify-center gap-4">
           <p role="status" className="stamp text-5xl">回顧完了</p>
           <p className="text-lg text-muted-foreground">{game.chains.length} 條傳話都看完了</p>
+          <Offline players={game.players} />
         </div>
         <Button variant="pop" size="lg" className="h-16 w-full text-xl" onClick={() => applyRef.current?.({ type: 'again' })}>
           再玩一局

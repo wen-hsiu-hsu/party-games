@@ -33,7 +33,7 @@ Preconditions: one isolated context per device (`t-a` host, `t-b`, `t-c` …), e
 ## Gotchas
 
 - Expected console noise: Trystero relay `WebSocket … failed` warns and `Trystero: relay failure …`. Anything else is a finding.
-- During a reload the old connection usually drops before the new one says hello, so the host briefly lists the player as gone (about 2 s, measured once on 2026-12-24) and re-adds them at the end. That is known (fix planned with T8), not a duplicate.
+- During a reload the old connection usually drops before the new one says hello, so the host briefly lists the player as gone (about 2 s, measured once on 2026-12-24) and re-adds them at the end. That is known, not a duplicate. In the lobby a leaving player is still removed; only after a game has started do they keep their seat ([telephone-rejoin.md](telephone-rejoin.md)).
 - Joining takes about 1.3–1.6 s on desktop; always `wait_for` with a long timeout instead of reading right away.
 - `room.full` needs 11 contexts; unit tests cover it. Say "not driven" unless you open them.
 - Two tabs in the same context share `telephone.playerId` and count as one player. Use separate isolated contexts for separate players.

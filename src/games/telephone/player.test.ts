@@ -16,7 +16,7 @@ import {
 } from './player'
 
 const pid = (n: number) => n.toString(16).padStart(16, '0') as PlayerId
-const player = (n: number, name = `p${n}`): Player => ({ id: pid(n), name })
+const player = (n: number, name = `p${n}`): Player => ({ id: pid(n), name, online: true })
 const names = (r: Roster) => r.players.map((p) => p.name)
 
 function fakeStorage(initial: Record<string, string> = {}) {
@@ -168,7 +168,7 @@ describe('addHello', () => {
   })
 
   it('maps the host id to a peer without adding a player or renaming the host', () => {
-    const r = addHello(newRoster(host), 'tab2', { id: host.id, name: 'someone else' }) as Roster
+    const r = addHello(newRoster(host), 'tab2', { id: host.id, name: 'someone else', online: true }) as Roster
     expect(names(r)).toEqual(['host'])
     expect(r.peers.get('tab2')).toBe(host.id)
   })

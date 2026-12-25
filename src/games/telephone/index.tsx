@@ -43,7 +43,7 @@ export default function Telephone() {
     )
   }
 
-  const self: Player = { id, name }
+  const self: Player = { id, name, online: true }
 
   // The URL is the source of truth for a player, so a reload or a scanned QR lands in the same room.
   const room = parseRoomCode(params.get('room') ?? '')

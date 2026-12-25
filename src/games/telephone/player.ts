@@ -1,6 +1,7 @@
 /** Random and stored in localStorage, so a player who reloads is recognised as the same person. */
 export type PlayerId = string & { readonly __brand: 'PlayerId' }
-export type Player = { id: PlayerId; name: string }
+/** `online` is false for a player whose connection is gone during a game: the seat stays, nobody waits for them. */
+export type Player = { id: PlayerId; name: string; online: boolean }
 
 export const MAX_NAME = 12
 export const MAX_PLAYERS = 10

@@ -2,8 +2,12 @@ import { useEffect, useEffectEvent, useReducer, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import Canvas from './Canvas'
+import { loadDraft, saveDraft } from './draft'
 import { edit, type Drawing } from './drawing'
-import type { Task } from './game'
+import { slotOf, type Task } from './game'
+import Offline from './Offline'
+import type { Player } from './player'
+import type { RoomCode } from './roomCode'
 import Toolbar from './Toolbar'
 
 const LATE_SECONDS = 10
@@ -13,6 +17,10 @@ type Props = {
   task: Task
   /** How many players have handed in this step, as the host last said. */
   submitted: number
+  /** Everyone in the game, to say who is offline while this phone waits. */
+  players: readonly Player[]
+  /** A player's phone gives its room, so the unsent drawing survives a reload. The host has nothing to restore. */
+  room?: RoomCode
   onSubmit: (drawing: Drawing) => void
 }
 
@@ -52,12 +60,13 @@ function Above({ task }: { task: Task }) {
 }
 
 /** One step on one phone, or writing a prompt. Mount it with `key={slotOf(task)}` so each starts with a clean canvas. */
-export default function Step({ task, submitted, onSubmit }: Props) {
-  const [drawing, dispatch] = useReducer(edit, [])
+export default function Step({ task, submitted, players, room, onSubmit }: Props) {
+  const slot = slotOf(task)
+  const [drawing, dispatch] = useReducer(edit, room, (r) => (r ? loadDraft(r, slot) : []))
   const [color, setColor] = useState(0)
   const [size, setSize] = useState(1)
   const [erase, setErase] = useState(false)
-  const [sent, setSent] = useState(false)
+  const [sent, setSent] = useState(task.sent)
   const [now, setNow] = useState(Date.now)
   // The lines drain from full over the time left when the step reached this phone.
   const [startMs] = useState(() => Math.max(0, task.endsAt - Date.now()))
@@ -69,6 +78,10 @@ export default function Step({ task, submitted, onSubmit }: Props) {
     setSent(true)
     onSubmit(drawing)
   }
+
+  useEffect(() => {
+    if (room) saveDraft(room, slot, drawing)
+  }, [room, slot, drawing])
 
   // Time up hands in whatever is on the canvas, blank included.
   const timeUp = useEffectEvent(submit)
@@ -110,6 +123,7 @@ export default function Step({ task, submitted, onSubmit }: Props) {
           <p role="status" className="text-xl font-display font-black tabular-nums">
             等其他人… {submitted} / {task.players}
           </p>
+          <Offline players={players} />
         </div>
       ) : (
         <>
