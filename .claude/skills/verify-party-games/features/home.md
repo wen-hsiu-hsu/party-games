@@ -1,6 +1,6 @@
 # Home
 
-The landing page lists every playable game as a numbered row; tapping a row opens that game. In dev builds the list has 比手畫腳 and 你畫我猜傳話; in production builds only 比手畫腳.
+The landing page lists every playable game as a numbered row; tapping a row opens that game. The list has 比手畫腳 and 你畫我猜傳話, in dev and production builds.
 
 ## Sub-features
 
@@ -23,5 +23,4 @@ Preconditions: baseline; portrait viewport.
 
 ## Gotchas
 
-- 你畫我猜傳話 is absent from `pnpm build`/`preview` on purpose (`import.meta.env.DEV`). Its absence there is not a bug.
 - First load lazy-loads the game chunk and shows `載入中…`; wait for the heading, not the URL.

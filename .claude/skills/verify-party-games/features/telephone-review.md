@@ -1,6 +1,6 @@
 # Telephone review
 
-The review of 你畫我猜傳話 (dev builds only) after the last step. Each chain has N + 1 pages in the word bank (N in 自己出題, whose game has N−1 steps): the prompt word (`出題 · <owner>`), then what each player drew or guessed (`<name> 畫` / `<name> 猜`). The host flips with 上一頁 and 下一頁 and every phone shows the same chain up to the current page, earlier pages staying above the newest. After the last page of the last chain the host sees `回顧完了` with 再玩一局, 上一頁 and 關房; players see `回顧完了` and wait. 再玩一局 returns every phone to the lobby roster.
+The review of 你畫我猜傳話 after the last step. Each chain has N + 1 pages in the word bank (N in 自己出題, whose game has N−1 steps): the prompt word (`出題 · <owner>`), then what each player drew or guessed (`<name> 畫` / `<name> 猜`). The host flips with 上一頁 and 下一頁 and every phone shows the same chain up to the current page, earlier pages staying above the newest. After the last page of the last chain the host sees `回顧完了` with 再玩一局, 上一頁 and 關房; players see `回顧完了` and wait. 再玩一局 returns every phone to the lobby roster.
 
 ## Sub-features
 

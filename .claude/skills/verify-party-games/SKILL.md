@@ -5,7 +5,7 @@ description: Launch and drive the party-games PWA (Vite + React, routes /charade
 
 # Verify party-games
 
-Mobile party-game PWA. Surface: web UI only, phone-sized. Routes: `/` (home), `/charades` (比手畫腳), `/telephone` (你畫我猜傳話, **dev builds only**: `src/games/registry.ts` drops it from production, so never verify it with `pnpm preview`). No backend, no auth; stored state is `localStorage['party-games:custom-banks']` plus telephone's `telephone.playerId` and `telephone.name`; telephone rooms connect peers over public Nostr relays (Trystero), so they need internet access.
+Mobile party-game PWA. Surface: web UI only, phone-sized. Routes: `/` (home), `/charades` (比手畫腳), `/telephone` (你畫我猜傳話). No backend, no auth; stored state is `localStorage['party-games:custom-banks']` plus telephone's `telephone.playerId` and `telephone.name`; telephone rooms connect peers over public Nostr relays (Trystero), so they need internet access.
 
 Paths below are relative to the repo root. `SK=.claude/skills/verify-party-games`.
 

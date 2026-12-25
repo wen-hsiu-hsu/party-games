@@ -1,6 +1,6 @@
 # Telephone host handover
 
-What happens when the host of a 你畫我猜傳話 room goes quiet (dev builds only), in the lobby and in a running game. The host announces itself every 2 s (`BEAT_MS`). Players that have not heard from it for 4 s (`QUIET_MS`) show `主機離線，換人接手中` (`[data-testid=handover]`). After 10 s (`HOST_GRACE_MS`, assumption A8) the first of the next two players in roster order (`HOLDERS = 2`, they alone hold a copy of the game) becomes host with `term + 1`, 5 s later the second one if the first did not (`RANK_MS`); the step clock stops while this happens. Every page has `data-role="host|player"` and `data-term` on its wrapper. Players re-send a page the dead host never confirmed, and a host that comes back (unlock, reload) sees the higher term and becomes a player in its old seat.
+What happens when the host of a 你畫我猜傳話 room goes quiet, in the lobby and in a running game. The host announces itself every 2 s (`BEAT_MS`). Players that have not heard from it for 4 s (`QUIET_MS`) show `主機離線，換人接手中` (`[data-testid=handover]`). After 10 s (`HOST_GRACE_MS`, assumption A8) the first of the next two players in roster order (`HOLDERS = 2`, they alone hold a copy of the game) becomes host with `term + 1`, 5 s later the second one if the first did not (`RANK_MS`); the step clock stops while this happens. Every page has `data-role="host|player"` and `data-term` on its wrapper. Players re-send a page the dead host never confirmed, and a host that comes back (unlock, reload) sees the higher term and becomes a player in its old seat.
 
 ## Sub-features
 

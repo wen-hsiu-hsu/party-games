@@ -1,6 +1,6 @@
 # Telephone canvas
 
-The drawing canvas for 你畫我猜傳話 (dev builds only), shown on every game step. A player draws with a finger in 8 colours and 3 sizes, can erase, undo the last stroke and clear. The sandbox page with a stroke counter was removed in T5, so the canvas is reached through a game. The picture is stored as strokes in 0–1000 units so every phone redraws it identically.
+The drawing canvas for 你畫我猜傳話, shown on every game step. A player draws with a finger in 8 colours and 3 sizes, can erase, undo the last stroke and clear. The sandbox page with a stroke counter was removed in T5, so the canvas is reached through a game. The picture is stored as strokes in 0–1000 units so every phone redraws it identically.
 
 ## Sub-features
 
