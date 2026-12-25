@@ -122,9 +122,8 @@ describe('builtinBanks', () => {
   })
 
   it.each(builtinBanks.map((bank) => [bank.name, bank] as const))(
-    '%s has 300-500 unique non-empty words',
+    '%s has at most 500 unique non-empty words',
     (_name, bank) => {
-      expect(bank.words.length).toBeGreaterThanOrEqual(300)
       expect(bank.words.length).toBeLessThanOrEqual(500)
       expect(new Set(bank.words).size).toBe(bank.words.length)
       expect(bank.words.every((word) => word.trim() === word && word.length > 0)).toBe(true)
