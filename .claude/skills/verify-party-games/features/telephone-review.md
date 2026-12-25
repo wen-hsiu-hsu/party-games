@@ -5,9 +5,10 @@ The review of 你畫我猜傳話 (dev builds only) after the last step. Each cha
 ## Sub-features
 
 - `review.page`: header `第 c / N 條` and `p / M 頁` (M = N+1, or N in 自己出題) (`[data-testid=review-chain]`, `[data-testid=review-page-no]`), one `[data-testid=review-page]` per page shown, a word in `[data-testid=review-word]` or a canvas named like its label (`阿明 畫`, not `上一頁`), `空白` over a blank drawing.
+- `review.first-page-hint`: while a chain shows only its prompt (page 1), a `[role=status]` fills the empty space: players `等待房主公開下一頁`, host `按「下一頁」公開下一張`. It is gone from page 2 on.
 - `review.flip`: host buttons `上一頁` (disabled on chain 1 page 1) and `下一頁`. Next on the last page of a chain starts the next chain at its prompt; previous on a prompt goes to the last page of the chain before. Each flip sends one page (`review`); a flip into another chain, backwards included, sends pages 0…p of that chain.
 - `review.end`: after the last page of the last chain, `回顧完了`. Host: `再玩一局`, `上一頁` (back to the last page of the last chain), `關房`. Players: waiting text and `離開`.
-- `review.again`: `再玩一局` → host lobby with the same roster (`N / 10 人`, same bank and seconds on 設定), players show `已連上主機` and the same list.
+- `review.again`: `再玩一局` → host lobby with the same roster (`N / 10 人`, same mode, bank and both seconds checked on the same page), players show `已連上主機` and the same list.
 - `review.reload`: a player who reloads mid-review gets pages 0…p of the current chain back (in the end state, the end screen).
 
 ## How to get to it (user POV)
@@ -22,7 +23,7 @@ Preconditions: three contexts `t-a` (host), `t-b`, `t-c` in one room, portrait v
 - **Flip**: one `click` per tool call on `下一頁` / `上一頁` from the latest snapshot (the button keeps its uid while the review shows, the end screen has other uids). Keep at least 0.5 s between flips: the probe takes its pixel reading 300 ms after a screen change and skips a screen that changed again before that.
 - **Compare**: at the end `__review.log()` on each page, saved with `evaluate_script { filePath: "<main repo>/.claude/verify-runs/<run>/log-host.json" }` (`log-b.json`, `log-c.json`), then `node <run>/analyze.mjs <run folder>` (copy it from an earlier run folder if absent). It prints, per flip, whether the three screens match (label, word, canvas size, inked pixels, bounding box, hash), whether each picture matches the shape drawn at that step, and the click-to-screen latency.
 - **Reload mid-review**: save `log-b.json` as `log-b-before-reload.json` first, `navigate_page { type: "reload", initScript }` with a tiny MutationObserver that records `Date.now()` and the number of `[data-testid=review-page]` on every change (gives reload-to-full-chain time), reinstall `review-probe.js` and `__review.watch()`, compare `__review.read()` with the host's.
-- **Play again**: `click` `再玩一局`, then read `[role=status]` and `[data-testid=roster-name]` on every page. Click `開始` and check 設定 still has the chosen bank and seconds checked.
+- **Play again**: `click` `再玩一局`, then read `[role=status]` and `[data-testid=roster-name]` on every page. Check the lobby page still has the chosen bank and both seconds checked.
 - **Errors**: `list_console_messages { types: ["error","warn","issue"] }` and `__verify.errors()` on every page.
 
 ## Gotchas

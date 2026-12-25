@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { renderSVG } from 'uqr'
+import { Play } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { builtinBanks, loadCustomBanks } from '@/games/banks'
 import { useWakeLock } from '@/lib/useWakeLock'
@@ -53,7 +54,6 @@ type Props = {
 
 export default function Lobby({ net, self, code, online, init, resumed, onStepDown, onRecode, onClose }: Props) {
   const [players, setPlayers] = useState<readonly Player[]>([self])
-  const [setup, setSetup] = useState(false)
   const [banks] = useState(() => [...builtinBanks, ...loadCustomBanks()])
   const [mode, setMode] = useState<Mode>('bank')
   const [bankId, setBankId] = useState(banks[0].id)
@@ -144,7 +144,6 @@ export default function Lobby({ net, self, code, online, init, resumed, onStepDo
         setPlayers(roster.players)
         gameRef.current = null
         setGame(null)
-        setSetup(false)
         net.send({ type: 'lobby', term })
         net.send(rosterMsg())
         sendState()
@@ -341,31 +340,18 @@ export default function Lobby({ net, self, code, online, init, resumed, onStepDo
       </main>
     )
   }
-  if (setup) {
-    return (
-      <Setup
-        banks={banks}
-        mode={mode}
-        bankId={bankId}
-        seconds={seconds}
-        players={online ? players.length : 0}
-        onMode={setMode}
-        onBank={setBankId}
-        onSeconds={setSeconds}
-        onBack={() => setSetup(false)}
-        onStart={() => applyRef.current?.({ type: 'start', game: begin(Date.now()) })}
-      />
-    )
-  }
-
+  const count = online ? players.length : 0
+  const bank = banks.find((b) => b.id === bankId)
+  // Every player gets a different word, so a bank needs at least one word per player. Writing their own needs no bank.
+  const ready = count >= MIN_PLAYERS && (mode === 'own' || (bank !== undefined && bank.words.length >= count))
   return (
     <main className="flex flex-1 flex-col gap-6 py-2">
       <h1 className="misprint text-4xl font-display font-black">開房</h1>
 
-      <div className="flex flex-1 flex-col items-center justify-center gap-6 landscape:flex-row landscape:gap-10">
-        <div className="flex flex-col items-center gap-4">
+      <div className="flex items-center gap-4">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
           <p className="sr-only">房號</p>
-          <p data-testid="room-code" className="misprint text-8xl font-display font-black tracking-[0.1em] tabular-nums">
+          <p data-testid="room-code" className="misprint text-6xl font-display font-black tracking-[0.1em] tabular-nums">
             {code}
           </p>
           {online ? (
@@ -373,39 +359,52 @@ export default function Lobby({ net, self, code, online, init, resumed, onStepDo
               {`${players.length} / ${MAX_PLAYERS} 人`}
             </p>
           ) : (
-            <p role="status" className="stamp text-lg text-destructive">
+            <p role="status" className="stamp self-start text-lg text-destructive">
               需要網路連線
             </p>
           )}
-          <ul aria-label="玩家名單" className="flex w-full flex-col gap-2">
-            {players.map((p, i) => (
-              <li key={p.id} className="flex items-center gap-2 text-xl font-display font-black">
-                <span data-testid="roster-name" className="min-w-0 truncate">
-                  {p.name}
-                </span>
-                {i === 0 && <span className="stamp shrink-0 text-sm">主機</span>}
-              </li>
-            ))}
-          </ul>
         </div>
         <div
           role="img"
           aria-label={`加入房間 ${code} 的 QR code`}
-          className="size-64 shrink-0 rounded-sm bg-white p-1 [&>svg]:size-full"
+          className="size-36 shrink-0 rounded-sm bg-white p-1 [&>svg]:size-full"
           style={{ shapeRendering: 'crispEdges' }}
           dangerouslySetInnerHTML={{ __html: qr }}
         />
       </div>
 
-      <div className="flex flex-col gap-3">
+      <ul aria-label="玩家名單" className="flex flex-wrap gap-x-5 gap-y-2">
+        {players.map((p, i) => (
+          <li key={p.id} className="flex min-w-0 items-center gap-2 text-xl font-display font-black">
+            <span data-testid="roster-name" className="min-w-0 truncate">
+              {p.name}
+            </span>
+            {i === 0 && <span className="stamp shrink-0 text-sm">主機</span>}
+          </li>
+        ))}
+      </ul>
+
+      <Setup
+        banks={banks}
+        mode={mode}
+        bankId={bankId}
+        seconds={seconds}
+        players={count}
+        onMode={setMode}
+        onBank={setBankId}
+        onSeconds={setSeconds}
+      />
+
+      <div className="sticky bottom-0 z-10 mt-auto flex flex-col gap-3 bg-background pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
         <Button
           variant="pop"
           size="lg"
           className="h-16 w-full text-xl"
-          disabled={!online || players.length < MIN_PLAYERS}
-          onClick={() => setSetup(true)}
+          disabled={!ready}
+          onClick={() => applyRef.current?.({ type: 'start', game: begin(Date.now()) })}
         >
-          {players.length < MIN_PLAYERS ? `還差 ${MIN_PLAYERS - players.length} 人` : '開始'}
+          <Play aria-hidden="true" />
+          {count < MIN_PLAYERS ? `還差 ${MIN_PLAYERS - count} 人` : `${count} 人開始`}
         </Button>
         <Button variant="outline" size="lg" className="w-full" onClick={onClose}>
           關房
