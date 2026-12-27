@@ -117,7 +117,7 @@ describe('parseStoredBanks', () => {
 describe('builtinBanks', () => {
   it('has the built-in categories in order', () => {
     expect(builtinBanks.map((bank) => bank.name)).toEqual([
-      '動物', '電影', '職業', '成語', '日常動作', '運動', '食物', '台灣在地',
+      '動物', '電影', '職業', '成語', '日常動作', '運動', '食物', '台灣在地', '生活物品',
     ])
   })
 
